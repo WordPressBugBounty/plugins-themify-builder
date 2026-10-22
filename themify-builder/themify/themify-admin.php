@@ -2336,7 +2336,7 @@ if(!function_exists('themify_performance_settings')) {
 
         $key = 'setting-dev-mode';
         $disabled = defined( 'THEMIFY_DEV' ) && THEMIFY_DEV ? ' disabled' : '';
-        $output.='<hr><p><span class="label">' . __( 'Development Mode', 'themify' ) .themify_help(__('Warning: the following will be disabled: Themify cache, menu cache, concate CSS caching, Gzip scripts. Only enable this for development purposes (eg. preview child theme CSS/script changes).','themify')) . '</span>';
+        $output.='<hr><p><span class="label">' . __( 'Development Mode', 'themify' ) .themify_help(__('Warning: the following will be disabled: Themify cache, menu cache, concat CSS caching, Gzip scripts. Only enable this for development purposes (eg. preview child theme CSS/script changes).','themify')) . '</span>';
         
         $output.='<label for="'.$key.'"><input type="checkbox"' . $disabled . ' id="'.$key.'" name="'.$key.'" '. checked(themify_check($key,true ),true, false ) .'/> ' . __('Enable development mode', 'themify') . '</label><br/>';
             if ( $disabled ) {
@@ -2346,9 +2346,9 @@ if(!function_exists('themify_performance_settings')) {
 
             $output.='<span data-show-if-element="[name$='.$key.']" data-show-if-value="true">';
             
-            $output.='<label for="'.$key.'-concate" class="pushlabel"><input type="checkbox" id="'.$key.'-concate" name="'.$key.'-concate" '. checked(themify_check($key.'-concate',true ),true, false ) .'/> ' . __('Disable Concate CSS in development mode', 'themify') . '</label><br/>';
+            $output.='<label for="'.$key.'-concate" class="pushlabel"><input type="checkbox" id="'.$key.'-concate" name="'.$key.'-concate" '. checked(themify_check($key.'-concate',true ),true, false ) .'/> ' . __('Disable Concat CSS in development mode', 'themify') . '</label><br/>';
             
-            $output.='<span  class="themify_warning">'.__('Warning: the following will be disabled: Themify cache, menu cache, concate CSS caching, Gzip scripts. Only enable this for development purposes (eg. preview child theme CSS/script changes).','themify').'</span></span>';
+            $output.='<span  class="themify_warning">'.__('Warning: the following will be disabled: Themify cache, menu cache, concat CSS caching, Gzip scripts. Only enable this for development purposes (eg. preview child theme CSS/script changes).','themify').'</span></span>';
     
             $output.='</p>';
         $output.='<div data-show-if-element="[name$='.$key.']" data-show-if-value="false">';//dev mode
@@ -2371,6 +2371,36 @@ if(!function_exists('themify_performance_settings')) {
         }
         $output.='</div></div>';
         $tmp=null;
+        $key='setting-disable-concate-css';
+        $output.='<hr><p>
+            <span class="label">' . __( 'Concat CSS', 'themify' ) . themify_help(__('Concat CSS combines all CSS files to reduce HTTP requests. Do not disable it unless your cache or optimization plugin requires separate files.','themify')) . '</span>
+            <a href="#" data-action="themify_clear_all_concate" data-send="all" data-clearing-text="'.__('Clearing...','themify').'" data-done-text="'.__('Done','themify').'" data-default-text="'.__('Clear Concat & Builder CSS Cache','themify').'" data-default-icon="ti-eraser" class="button button-outline js-clear-cache"><i class="ti-eraser"></i> <span>'.__('Clear Concat & Builder CSS Cache','themify').'</span></a>
+        ';
+        if(!Themify_Enqueue_Assets::createDir()){
+            $output.='<span class="pushlabel themify_warning">'.__('It looks like the WordPress upload folder path is set wrong or have file permission issue. Please check the upload path on WP Settings > Media. Make sure the folder is set correctly and it has correct file permission.','themify').'</span>';
+        }
+                elseif($isMultiSite){
+            $output.='<br/><label class="pushlabel"><input type="checkbox" value="1" id="tmp_cache_concte_network" name="tmp_cache_concte_network"/>'.__('Clear Concat cache in the whole network site','themify').'</label>';
+        }
+        $output.='<br/><label for="'.$key.'" class="pushlabel"><input type="checkbox" id="'.$key.'" name="'.$key.'" '. checked(themify_check($key,true),true,false ) .'/> ' . __('Disable Concat CSS', 'themify') . '</label>
+            <small class="pushlabel">'.__('Concat CSS combines all CSS files to reduce HTTP requests. Do not disable it unless your cache or optimization plugin requires separate files. Disabling it may cause a brief styling delay while individual CSS files load.','themify').'</small>';
+        $output.='</p>';
+
+        $prune_days = class_exists('Themify_Cache_Prune', false) ? Themify_Cache_Prune::days() : 60;
+        $output .= '<hr><div class="themify-prune-ui"><p><span class="label">' . __('Prune Cache', 'themify') . '</span>';
+        if (is_multisite() && is_super_admin() && current_user_can('manage_network_options')) {
+            $output .= '<label><input type="radio" name="themify_prune_scope" value="site" checked> ' . __('Current site', 'themify') . '</label> '
+                . '<label><input type="radio" name="themify_prune_scope" value="network"> ' . __('All network sites', 'themify') . '</label><br>';
+        }
+        $output .= '<span class="pushlabel"><button type="button" class="button button-outline tf-prune-now">' . __('Prune Cache', 'themify') . '</button></span>'
+            . '<small class="pushlabel">' . __('Delete expired and obsolete cache files to free disk space while preserving required CSS.', 'themify') . '</small>'
+            . '<span class="pushlabel tf-prune-result" role="status" aria-live="polite"></span></p>'
+            . '<p><span class="label">' . __('Prune Period', 'themify') . '</span>'
+            . '<select class="tf-prune-days" aria-label="' . esc_attr__('Prune Period', 'themify') . '">';
+        foreach (array(30,60,90,180) as $days) {
+            $output .= '<option value="' . $days . '"' . selected($prune_days,$days,false) . '>' . sprintf(__('%d days', 'themify'),$days) . ($days === 60 ? ' (' . __('recommended','themify') . ')' : '') . '</option>';
+        }
+        $output .= '</select></p></div>';
                 $output.='<hr><p>
             <span class="label">' . __( 'Browser Caching', 'themify' ) .themify_help(__("Cache static assets (CSS, JS, images, etc.) on user's browser. HTML is not cached",'themify')) . '</span>
             <label for="setting-cache_browser"'.($browser_cache===null?' class="themify_field_disable"':'').'><input type="checkbox"'.($browser_cache===null?' disabled="disabled"':'').'id="setting-cache_browser" name="setting-cache_browser" '.checked( $browser_cache, true, false ).'/> ' . __('Enable Browser Caching (recommended)', 'themify').'</label>
@@ -2395,20 +2425,6 @@ if(!function_exists('themify_performance_settings')) {
             }
         }
         $webp_quality = (int) themify_get( 'setting-webp-quality', '5', true );
-        $output.='</p>';
-        $key='setting-disable-concate-css';
-        $output.='<hr><p>
-            <span class="label">' . __( 'Concate CSS', 'themify' ) . themify_help(__('Concate CSS combines all CSS files to reduce HTTP requests. Do not disable it unless your cache or optimization plugin requires separate files.','themify')) . '</span>
-            <a href="#" data-action="themify_clear_all_concate" data-send="all" data-clearing-text="'.__('Clearing...','themify').'" data-done-text="'.__('Done','themify').'" data-default-text="'.__('Clear Concate & Builder CSS Cache','themify').'" data-default-icon="ti-eraser" class="button button-outline js-clear-cache"><i class="ti-eraser"></i> <span>'.__('Clear Concate & Builder CSS Cache','themify').'</span></a>
-        ';
-        if(!Themify_Enqueue_Assets::createDir()){
-            $output.='<span class="pushlabel themify_warning">'.__('It looks like the WordPress upload folder path is set wrong or have file permission issue. Please check the upload path on WP Settings > Media. Make sure the folder is set correctly and it has correct file permission.','themify').'</span>';
-        }
-                elseif($isMultiSite){
-            $output.='<br/><label class="pushlabel"><input type="checkbox" value="1" id="tmp_cache_concte_network" name="tmp_cache_concte_network"/>'.__('Clear Concate cache in the whole network site','themify').'</label>';
-        }
-        $output.='<br/><label for="'.$key.'" class="pushlabel"><input type="checkbox" id="'.$key.'" name="'.$key.'" '. checked(themify_check($key,true),true,false ) .'/> ' . __('Disable Concate CSS', 'themify') . '</label>
-            <small class="pushlabel">'.__('Concate CSS combines all CSS files to reduce HTTP requests. Do not disable it unless your cache or optimization plugin requires separate files. Disabling it may cause a brief styling delay while individual CSS files load.','themify').'</small>';
         $output.='</p>';
         $key='setting-cache-menu';
         $output.='<div '.$menuCache.'><hr><p>

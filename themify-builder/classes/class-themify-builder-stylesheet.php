@@ -258,13 +258,16 @@ final class Themify_Builder_Stylesheet {
 
     private static function is_builder_css_selector(string $selector): bool {
         $selector = trim($selector);
-        if ($selector === '' || preg_match('/[{};\\\\<>]|url\s*\(|expression\s*\(|javascript\s*:|@import|@charset|@namespace/i', $selector)) {
+        // > is the child combinator (e.g. .tb_x>.row_inner). < stays blocked so a selector cannot open an HTML tag.
+        if ($selector === '' || preg_match('/[{};\\\\<]|url\s*\(|expression\s*\(|javascript\s*:|@import|@charset|@namespace/i', $selector)) {
             return false;
         }
         if ($selector[0] === '@') {
             return (bool) preg_match('/^@(-webkit-|-moz-)?(media|supports|container|layer|keyframes)\b/i', $selector);
         }
-        if (preg_match('/:(?:is|where|has|matches|-webkit-any)\s*\(/i', $selector)) {
+        // Row overlay also targets the lax wrapper: :is(.tf_lax, .tf_lax_done). Other :is/:where/:has stay blocked.
+        $functional = preg_replace('/:is\(\s*\.tf_lax\s*,\s*\.tf_lax_done\s*\)/i', '', $selector);
+        if (!is_string($functional) || preg_match('/:(?:is|where|has|matches|-webkit-any)\s*\(/i', $functional)) {
             return false;
         }
         foreach (self::split_selector_list($selector) as $part) {

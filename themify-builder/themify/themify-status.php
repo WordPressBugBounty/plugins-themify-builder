@@ -670,7 +670,7 @@ class Themify_System_Status {
                 </td>
             </tr>
             <tr>
-                <th scope="row"><?php esc_html_e( 'Concate CSS folder', 'themify' ); ?>:</th>
+                <th scope="row"><?php esc_html_e( 'Concat CSS folder', 'themify' ); ?>:</th>
                 <td>
                     <?php
                     $dir = Themify_Enqueue_Assets::getCurrentVersionFolder();

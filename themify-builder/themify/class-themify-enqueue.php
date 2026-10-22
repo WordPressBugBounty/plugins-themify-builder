@@ -2399,48 +2399,8 @@ class Themify_Enqueue_Assets {
      */
     public static function cron() {
 
-        $path = pathinfo(self::getCurrentVersionFolder());
-        $dir = $path['dirname'] . '/';
-        if(!class_exists('Themify_Filesystem',false)){
-            require_once THEMIFY_DIR . '/class-themify-filesystem.php';
-        }
-        clearstatcache();
-        if (Themify_Filesystem::is_dir($dir) && ($handle = opendir($dir))) {
-            $found=false;
-            $currentFolder = $path['filename'];
-            $globalKey = '-' . $currentFolder . '-'; //Need for Backward Compatibility, can be removed 11.05.2021
-            while (false !== ($f = readdir($handle))) {
-                if ($f !== '.' && $f !== '..' && $currentFolder !== $f && strpos($f, $globalKey, 5) === false) {
-                    Themify_Filesystem::delete($dir . $f);
-                    $found=true;
-                }
-            }
-            closedir($handle);
-            unset($currentFolder, $dir, $globalKey);
-            if($found===true){
-                TFCache::clear_3rd_plugins_cache();
-                TFCache::remove_cache();
-            }
-        }
-        unset($path);
-        $upload_dir = themify_upload_dir('basedir').'/';
-        $deperecated=$upload_dir.'tf_images_sizes/';
-        if(Themify_Filesystem::is_dir($deperecated)){
-            Themify_Filesystem::delete($deperecated);
-        }
-        $deperecated=$upload_dir.'tf_image_ids/';
-        if(Themify_Filesystem::is_dir($deperecated)){
-            Themify_Filesystem::delete($deperecated);
-        }
-        if (self::$themeVersion !== null && Themify_Filesystem::is_dir($upload_dir) && ($handle = opendir($upload_dir))) {//remove old customizer css
-            $cssFile = THEMIFY_VERSION . '-' . self::$themeVersion;
-            while (false !== ($f = readdir($handle))) {
-                if ($f !== '.' && $f !== '..' && strpos($f, 'themify-customizer-') === 0 && strpos($f, $cssFile, 10) === false) {
-                    Themify_Filesystem::delete($upload_dir . $f,'f');
-                }
-            }
-            closedir($handle);
-        }
+        // File pruning is handled by Themify_Cache_Prune with retention and CDN safeguards.
+        // Keep the four-week hook for existing database maintenance.
         Themify_Storage::cleanDb();
     }
 

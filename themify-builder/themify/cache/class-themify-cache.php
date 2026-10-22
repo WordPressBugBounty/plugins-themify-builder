@@ -699,7 +699,7 @@ if (!class_exists('TFCache',false)) {
             $hasCache = WP_CACHE && $cache_plugins === false && Themify_Filesystem::is_file(self::get_cache_config_file());
             if ($isDevmode === true) {
                 $args[0]['id'] = 'tf_dev_mode';
-                $args[0]['title'] = '<span class="tf_admin_bar_tooltip">' . __('Warning: Dev Mode is enabled (Themify cache, menu cache, concate cache and .gz are disabled). Only enable this for development purposes.', 'themify') . '</span>' . esc_html__('Dev Mode', 'themify');
+                $args[0]['title'] = '<span class="tf_admin_bar_tooltip">' . __('Warning: Dev Mode is enabled (Themify cache, menu cache, concat cache and .gz are disabled). Only enable this for development purposes.', 'themify') . '</span>' . esc_html__('Dev Mode', 'themify');
                 $args[0]['meta'] = array('class' => 'tf_admin_bar_alert');
                 $args[] = array(
                     'id' => 'tf_disable_dev',

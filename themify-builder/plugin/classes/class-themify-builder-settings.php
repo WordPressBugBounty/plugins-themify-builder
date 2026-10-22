@@ -396,14 +396,27 @@ if (!class_exists('Themify_Builder_Options',false)) :
                     )
                 ),
                 array(
-                    'label' => __('Concate CSS', 'themify'),
+                    'label' => __('Concat CSS', 'themify'),
                     'type' => 'clear_cache',
                     'action' => 'themify_clear_all_concate',
-                    'text' => __('Clear Concate CSS Cache', 'themify'),
+                    'text' => __('Clear Concat CSS Cache', 'themify'),
                     'clearing' => __('Clearing...', 'themify'),
                     'done' => __('Done', 'themify'),
                     'disabled' => Themify_Enqueue_Assets::createDir() ? '' : __('It looks like the WordPress upload folder path is set wrong or have file permission issue. Please check the upload path on WP Settings > Media. Make sure the folder is set correctly and it has correct file permission.', 'themify'),
-                    'network' => is_multisite() ? array('tmp_cache_concte_network' => __('Clear Concate cache in the whole network site', 'themify')) : '',
+                    'network' => is_multisite() ? array('tmp_cache_concte_network' => __('Clear Concat cache in the whole network site', 'themify')) : '',
+                ),
+                array(
+                    'label' => __('Prune Cache', 'themify'),
+                    'type' => 'prune_cache',
+                    'button' => __('Prune Cache', 'themify'),
+                    'description' => __('Delete expired and obsolete cache files to free disk space while preserving required CSS.', 'themify'),
+                    'period' => __('Prune Period', 'themify'),
+                    'days' => __('days', 'themify'),
+                    'recommended' => __('recommended', 'themify'),
+                    'siteText' => __('Current site', 'themify'),
+                    'networkText' => __('All network sites', 'themify'),
+                    'network' => is_multisite() && is_super_admin() && current_user_can('manage_network_options'),
+                    'def' => Themify_Cache_Prune::days(),
                 ),
             );
             if(themify_is_woocommerce_active()){
