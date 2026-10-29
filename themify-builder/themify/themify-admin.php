@@ -2374,7 +2374,7 @@ if(!function_exists('themify_performance_settings')) {
         $key='setting-disable-concate-css';
         $output.='<hr><p>
             <span class="label">' . __( 'Concat CSS', 'themify' ) . themify_help(__('Concat CSS combines all CSS files to reduce HTTP requests. Do not disable it unless your cache or optimization plugin requires separate files.','themify')) . '</span>
-            <a href="#" data-action="themify_clear_all_concate" data-send="all" data-clearing-text="'.__('Clearing...','themify').'" data-done-text="'.__('Done','themify').'" data-default-text="'.__('Clear Concat & Builder CSS Cache','themify').'" data-default-icon="ti-eraser" class="button button-outline js-clear-cache"><i class="ti-eraser"></i> <span>'.__('Clear Concat & Builder CSS Cache','themify').'</span></a>
+            <a href="#" data-action="themify_clear_all_concate" data-send="all" data-clearing-text="'.__('Clearing...','themify').'" data-done-text="'.__('Done','themify').'" data-default-text="'.__('Clear Concat CSS','themify').'" data-default-icon="ti-eraser" class="button button-outline js-clear-cache"><i class="ti-eraser"></i> <span>'.__('Clear Concat CSS','themify').'</span></a>
         ';
         if(!Themify_Enqueue_Assets::createDir()){
             $output.='<span class="pushlabel themify_warning">'.__('It looks like the WordPress upload folder path is set wrong or have file permission issue. Please check the upload path on WP Settings > Media. Make sure the folder is set correctly and it has correct file permission.','themify').'</span>';
@@ -2387,14 +2387,14 @@ if(!function_exists('themify_performance_settings')) {
         $output.='</p>';
 
         $prune_days = class_exists('Themify_Cache_Prune', false) ? Themify_Cache_Prune::days() : 60;
-        $output .= '<hr><div class="themify-prune-ui"><p><span class="label">' . __('Prune Cache', 'themify') . '</span>';
+        $output .= '<hr><div class="themify-prune-ui"><span class="label">' . __('Prune Cache', 'themify') . '</span>';
         if (is_multisite() && is_super_admin() && current_user_can('manage_network_options')) {
-            $output .= '<label><input type="radio" name="themify_prune_scope" value="site" checked> ' . __('Current site', 'themify') . '</label> '
-                . '<label><input type="radio" name="themify_prune_scope" value="network"> ' . __('All network sites', 'themify') . '</label><br>';
+            $output .= '<label><input type="radio" name="themify_prune_scope" value="site" checked> ' . __('Current site', 'themify') . '</label>'
+                . '<label><input type="radio" name="themify_prune_scope" value="network"> ' . __('All network sites', 'themify') . '</label>';
         }
-        $output .= '<span class="pushlabel"><button type="button" class="button button-outline tf-prune-now">' . __('Prune Cache', 'themify') . '</button></span>'
-            . '<small class="pushlabel">' . __('Delete expired and obsolete cache files to free disk space while preserving required CSS.', 'themify') . '</small>'
-            . '<span class="pushlabel tf-prune-result" role="status" aria-live="polite"></span></p>'
+        $output .= '<div class="pushlabel"><button type="button" class="button button-outline tf-prune-now">' . __('Prune Cache', 'themify') . '</button><br>'
+            . '<small>' . __('Delete expired and obsolete cache files to free disk space while preserving required CSS.', 'themify') . '</small>'
+            . '<div class="tf-prune-result" role="status" aria-live="polite"></div></div><br>'
             . '<p><span class="label">' . __('Prune Period', 'themify') . '</span>'
             . '<select class="tf-prune-days" aria-label="' . esc_attr__('Prune Period', 'themify') . '">';
         foreach (array(30,60,90,180) as $days) {

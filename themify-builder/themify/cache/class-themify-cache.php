@@ -162,7 +162,9 @@ if (!class_exists('TFCache',false)) {
             }
             if (is_user_logged_in()) {
                 add_action('admin_bar_menu', array(__CLASS__, 'cache_menu'), 100);
-                if (isset($_GET['tf-cache']) && ($_GET['tf-cache'] === '2' || $_GET['tf-cache'] === '4')) {
+                add_action('wp_head', array(__CLASS__, 'regenerate_bar_css'), 100);
+                add_action('admin_head', array(__CLASS__, 'regenerate_bar_css'), 100);
+                if (isset($_GET['tf-cache']) && ($_GET['tf-cache'] === '2' || $_GET['tf-cache'] === '4' || $_GET['tf-cache'] === '5')) {
                     add_action('init', array(__CLASS__, 'check_clear'), 1);
                 }
             }
@@ -716,28 +718,30 @@ if (!class_exists('TFCache',false)) {
                     elseif ($cache_type === 1) {
                         add_filter('themify_concate_css', '__return_false');
                         if ($hasCache === true) {
-                            $link = self::get_current_cache($link);
-                            Themify_Filesystem::delete($link . '_safari.html', 'f');
-                            Themify_Filesystem::delete($link . '_safari.html.gz', 'f');
-                            $link .= '.html';
-                            Themify_Filesystem::delete($link, 'f');
-                            $link .= '.gz';
-                            Themify_Filesystem::delete($link, 'f');
+                            $cache_file = self::get_current_cache($link);
+                            Themify_Filesystem::delete($cache_file . '_safari.html', 'f');
+                            Themify_Filesystem::delete($cache_file . '_safari.html.gz', 'f');
+                            $cache_file .= '.html';
+                            Themify_Filesystem::delete($cache_file, 'f');
+                            $cache_file .= '.gz';
+                            Themify_Filesystem::delete($cache_file, 'f');
                         }
                         themify_clear_menu_cache();
                     }
                 }
-                $args[] = array(
-                    'id' => 'tf_clear_html',
-                    'parent' => 'tf_clear_cache',
-                    'href' => add_query_arg(array('tf-cache' => 1,'nonce'=>$nonce), $link),
-                    'title' => $hasCache === true ? __('Purge Page Cache', 'themify') : __('Regenerate Page CSS', 'themify')
-                );
+                if (is_singular()) {
+                    $args[] = array(
+                        'id' => 'tf_clear_html',
+                        'parent' => 'tf_clear_cache',
+                        'href' => add_query_arg(array('tf-cache' => 1,'nonce'=>$nonce), $link),
+                        'title' => $hasCache === true ? __('Purge Page Cache', 'themify') : __('Regenerate Page CSS', 'themify')
+                    );
+                }
                 $args[] = array(
                     'id' => 'tf_clear_all',
                     'parent' => 'tf_clear_cache',
                     'href' => add_query_arg(array('tf-cache' => 2,'nonce'=>$nonce), $link),
-                    'title' => $hasCache === true ? __('Purge All Cache', 'themify') : __('Regenerate All CSS', 'themify')
+                    'title' => $hasCache === true ? __('Purge All Cache', 'themify') : __('Clear Concat CSS', 'themify')
                 );
                 if ($hasCache === false && $cache_plugins === false && !themify_check('setting-cache-menu', true)) {
                     $args[] = array(
@@ -749,25 +753,63 @@ if (!class_exists('TFCache',false)) {
                 }
             }
             $cache_plugins = null;
+            if (class_exists('Themify_Builder_Stylesheet', false)) {
+                $args[] = array(
+                    'id' => 'tf_regenerate_css',
+                    'parent' => $args[0]['id'],
+                    'href' => self::regenerate_css_url($nonce),
+                    'title' => '<span class="tf-regen-label">' . esc_html__('Regenerate CSS', 'themify') . '</span><progress class="tf-regen-bar" max="100" value="0" hidden></progress>'
+                );
+            }
             foreach ($args as $arg) {
                 $wp_admin_bar->add_node($arg);
             }
         }
 
+        public static function regenerate_bar_css() {
+            if (!current_user_can('manage_options') || !is_admin_bar_showing()) {
+                return;
+            }
+            echo '<style>#wpadminbar #wp-admin-bar-tf_regenerate_css>.ab-item{height:auto}#wpadminbar .tf-regen-label{display:block}#wpadminbar .tf-regen-bar{appearance:none;background:rgba(255,255,255,.25);border:0;border-radius:5px;box-sizing:border-box;display:block;height:4px;margin:2px 0;overflow:hidden;width:100%}#wpadminbar .tf-regen-bar[hidden]{display:none}#wpadminbar .tf-regen-bar::-webkit-progress-bar{background:rgba(255,255,255,.25);border-radius:5px}#wpadminbar .tf-regen-bar::-webkit-progress-value,#wpadminbar .tf-regen-bar::-moz-progress-bar{background:#72aee6;border-radius:5px}</style>';
+        }
+
+        public static function css_tools_url(): string {
+            if (function_exists('themify_is_themify_theme') && themify_is_themify_theme()) {
+                return admin_url('admin.php?page=themify') . '#setting-themify_builder-tools';
+            }
+            return admin_url('admin.php?page=themify-builder&tab=tools');
+        }
+
+        private static function regenerate_css_url(string $nonce): string {
+            $url = self::css_tools_url();
+            $hash = strpos($url, '#');
+            $fragment = '';
+            if ($hash !== false) {
+                $fragment = substr($url, $hash);
+                $url = substr($url, 0, $hash);
+            }
+            return add_query_arg(array('tf-cache' => 5, 'nonce' => $nonce), $url) . $fragment;
+        }
+
         public static function check_clear() {
             if (isset($_GET['nonce']) && wp_verify_nonce($_GET['nonce'],'tf_cache') && current_user_can('manage_options')) {
-                if ($_GET['tf-cache'] === '2') {
-                    if ( class_exists( 'Themify_Builder_Stylesheet', false ) ) {
-                        Themify_Builder_Stylesheet::regenerate_css_files( '' );
+                if ($_GET['tf-cache'] === '5') {
+                    if (class_exists('Themify_Builder_Stylesheet', false)) {
+                        update_user_meta(get_current_user_id(), 'tb_css_rebuild_pending', 'site');
+                    }
+                } elseif ($_GET['tf-cache'] === '2') {
+                    $cache_plugins = false !== self::get_cache_plugins();
+                    $hasCache = WP_CACHE && $cache_plugins === false && Themify_Filesystem::is_file(self::get_cache_config_file());
+                    if ($hasCache === true) {
+                        themify_clear_menu_cache();
                     }
                     Themify_Enqueue_Assets::clearConcateCss();
-                    themify_clear_menu_cache();
                 } else {
                     $tmp = themify_get_data();
                     unset($tmp['setting-dev-mode']);
                     themify_set_data($tmp);
                 }
-                $link = remove_query_arg(['tf-cache','nonce'], self::get_current_url());
+                $link = $_GET['tf-cache'] === '5' ? self::css_tools_url() : remove_query_arg(['tf-cache','nonce'], self::get_current_url());
                 if ( wp_safe_redirect( $link ) ) {
                     exit;
                 }

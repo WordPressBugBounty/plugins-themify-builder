@@ -399,7 +399,7 @@ if (!class_exists('Themify_Builder_Options',false)) :
                     'label' => __('Concat CSS', 'themify'),
                     'type' => 'clear_cache',
                     'action' => 'themify_clear_all_concate',
-                    'text' => __('Clear Concat CSS Cache', 'themify'),
+                    'text' => __('Clear Concat CSS', 'themify'),
                     'clearing' => __('Clearing...', 'themify'),
                     'done' => __('Done', 'themify'),
                     'disabled' => Themify_Enqueue_Assets::createDir() ? '' : __('It looks like the WordPress upload folder path is set wrong or have file permission issue. Please check the upload path on WP Settings > Media. Make sure the folder is set correctly and it has correct file permission.', 'themify'),
@@ -641,7 +641,11 @@ if (!class_exists('Themify_Builder_Options',false)) :
                     'clearing' => __('Clearing...', 'themify'),
                     'done' => __('Done', 'themify'),
                     'desc' => __('Builder styling are output to the generated CSS files stored in \'wp-content/uploads\' folder. Regenerate files will update all data in the generated files (eg. correct background image paths, etc.).', 'themify'),
-                    'network' => is_multisite() ? array('tmp_regenerate_all_css' => __('Regenerate CSS in the whole network site', 'themify')) : '',
+                    'id' => 'builder-regenerate-css-files',
+                    'scope' => is_multisite() && current_user_can('manage_network') ? array(
+                        'site' => __('Current site', 'themify'),
+                        'network' => __('All network sites', 'themify'),
+                    ) : '',
                 ),
                 array(
                     'label' => __('Search & Replace URLs', 'themify'),

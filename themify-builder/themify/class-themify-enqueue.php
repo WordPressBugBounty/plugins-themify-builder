@@ -542,7 +542,10 @@ class Themify_Enqueue_Assets {
             <!--googleoff:all-->
             <!--noindex-->
             <!--noptimize-->
-            <script id="tf_vars" data-no-optimize="1" data-noptimize="1" data-no-minify="1" data-cfasync="false" defer="defer" src="data:text/javascript;base64,<?php echo base64_encode($inline_js)?>"></script>
+            <script id="tf_vars" data-no-optimize="1" data-noptimize="1" data-no-minify="1" data-cfasync="false"><?php
+            // Prevent a script end tag inside localized values from breaking out of this inline script.
+            echo preg_replace('~</script~i', '<\\/script', $inline_js);
+            ?></script>
             <!--/noptimize-->
             <!--/noindex-->
             <!--googleon:all-->
@@ -582,7 +585,7 @@ class Themify_Enqueue_Assets {
             $l10n[$key] = html_entity_decode((string) $value, ENT_QUOTES, 'UTF-8');
         }
 
-        $script = "var $object_name = " . wp_json_encode($l10n, JSON_UNESCAPED_SLASHES) . ';';
+        $script = "var $object_name = " . wp_json_encode($l10n, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';';
 
         if (!empty($after)) {
             $script .= "\n$after;";

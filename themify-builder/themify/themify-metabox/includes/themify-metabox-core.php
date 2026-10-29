@@ -207,6 +207,14 @@ class Themify_Metabox {
         }
         $new_meta = isset( $field['name'], $_POST[ $field['name'] ] ) ? $_POST[ $field['name'] ] : '';
 
+        // Sanitize repeater rows by each sub-field's declared type before they are stored.
+        if ( isset( $field['type'] ) && 'repeater' === $field['type'] ) {
+            $new_meta = $this->sanitize_repeater_meta( $new_meta, $field );
+            if ( array() === $new_meta ) {
+                $new_meta = '';
+            }
+        }
+
         // when a default value is set for the field and it's the same as $new_meta, do not bother with saving the field
         if ($new_meta === 'default'|| ( isset( $field['default'] ) && $new_meta == $field['default'] )) {
             $new_meta = '';
@@ -229,6 +237,111 @@ class Themify_Metabox {
         if ( $new_meta !== '' && $new_meta != $old_meta ) {
             update_post_meta( $post_id, $field['name'], $new_meta );
         }
+    }
+
+    /**
+     * Keep only declared repeater sub-fields, sanitized for their field type.
+     *
+     * @param mixed $value Posted repeater value.
+     * @param array $field Repeater field definition.
+     * @return array
+     */
+    private function sanitize_repeater_meta( $value, $field ) {
+        if ( ! is_array( $value ) || empty( $field['fields'] ) || ! is_array( $field['fields'] ) ) {
+            return array();
+        }
+
+        $fields = array();
+        foreach ( $field['fields'] as $sub ) {
+            if ( empty( $sub['name'] ) || empty( $sub['type'] ) || 'separator' === $sub['type'] ) {
+                continue;
+            }
+            $fields[ $sub['name'] ] = $sub;
+        }
+
+        $clean = array();
+        foreach ( $value as $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $clean_row = array();
+            foreach ( $fields as $name => $sub ) {
+                if ( ! isset( $row[ $name ] ) || ! is_scalar( $row[ $name ] ) ) {
+                    continue;
+                }
+                $sanitized = $this->sanitize_repeater_subfield( (string) $row[ $name ], $sub );
+                if ( '' !== $sanitized ) {
+                    $clean_row[ $name ] = $sanitized;
+                }
+            }
+            if ( $clean_row ) {
+                $clean[] = $clean_row;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * @param string $value
+     * @param array  $sub
+     * @return string
+     */
+    private function sanitize_repeater_subfield( $value, $sub ) {
+        $type = $sub['type'];
+
+        if ( 'checkbox' === $type ) {
+            return in_array( strtolower( $value ), array( '1', 'on', 'yes', 'true' ), true ) ? '1' : '';
+        }
+
+        if ( in_array( $type, array( 'font', 'image', 'audio', 'video' ), true ) ) {
+            return esc_url_raw( $value );
+        }
+
+        if ( in_array( $type, array( 'dropdown', 'fontweight_dropdown', 'radio' ), true ) ) {
+            return $this->sanitize_choice_field( $value, $sub );
+        }
+
+        if ( 'textbox' === $type || 'textarea' === $type ) {
+            if ( ! current_user_can( 'unfiltered_html' ) ) {
+                return wp_kses_data( $value );
+            }
+            return $value;
+        }
+
+        return sanitize_text_field( $value );
+    }
+
+    /**
+     * Accept only a value declared on the field. Unknown choices are dropped.
+     *
+     * @param string $value
+     * @param array  $sub
+     * @return string
+     */
+    private function sanitize_choice_field( $value, $sub ) {
+        $value = sanitize_text_field( $value );
+        if ( '' === $value ) {
+            return '';
+        }
+
+        $options = isset( $sub['meta'] ) ? $sub['meta'] : array();
+        if ( ! is_array( $options ) ) {
+            return $value;
+        }
+
+        $allowed = array();
+        foreach ( $options as $option ) {
+            if ( is_array( $option ) && isset( $option['value'] ) && is_scalar( $option['value'] ) ) {
+                $allowed[] = (string) $option['value'];
+            }
+        }
+
+        if ( ! $allowed ) {
+            return $value;
+        }
+
+        return in_array( $value, $allowed, true ) ? $value : '';
     }
 
     function render( $post, $metabox ) {

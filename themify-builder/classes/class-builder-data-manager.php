@@ -30,6 +30,9 @@ class ThemifyBuilder_Data_Manager {
     /** Legacy Builder meta (serialized PHP); migrated to JSON on read when possible. */
     const LEGACY_META_KEY = '_themify_builder_settings';
 
+    /** Posts whose legacy layout is being repaired in this request. */
+    private static $repairing = array();
+
 
 
     /**
@@ -50,34 +53,161 @@ class ThemifyBuilder_Data_Manager {
      * @return array
      */
     public static function get_data( $post_id,bool $plain_return=false ){
-        $data = \get_post_meta( $post_id, self::META_KEY, true );   
-        if(!empty($data)){  
-            if($plain_return!==true){
-                $isArray = \is_array($data);
-                try {
-                    if($isArray===false){
-                        $data =\json_decode( $data, true );
-                    }
-                    if($isArray===true || (!empty($data) && isset($data[0]) && !isset($data[0]['element_id']))){//is old data?
-                        $res=self::update_builder_meta($post_id,$data);
-                        $data=\json_decode($res['builder_data'],true);
-                    }
-                }
-                catch (\JsonException $e) {
-                    $data=array();
-                }
-            }
+        $raw = \get_post_meta( $post_id, self::META_KEY, true );
+        if(!empty($raw)){
+            $data = self::normalize_builder_data( $post_id, $raw, $plain_return );
         }
         else{
             $data = \get_post_meta( $post_id, self::LEGACY_META_KEY, true);
             if(!empty($data)){
-                $res=self::update_builder_meta($post_id,stripslashes_deep(maybe_unserialize( $data )));
+                $decoded = \stripslashes_deep( \maybe_unserialize( $data ) );
+                if ( \is_array( $decoded ) ) {
+                    $seen = array();
+                    self::repair_duplicate_element_ids( $decoded, $seen );
+                }
+                $res=self::update_builder_meta($post_id, $decoded, true, true, false, false);
+                if ( ! empty( $res['mid'] ) && \class_exists( 'Themify_Builder_Stylesheet', false ) ) {
+                    Themify_Builder_Stylesheet::remove_css_files( (int) $post_id );
+                }
                 $data=$plain_return!==true?\json_decode($res['builder_data'],true):$res['builder_data'];
-            } 
+            }
         }
         $data = !empty($data)?$data:($plain_return===true?'':array());
 
         return \apply_filters( 'themify_builder_data', $data, $post_id );
+    }
+
+    /**
+     * Ultra v2 wp_slash()'d every string before saving, and stripslashes_deep()'d on read.
+     * It also copied element_id when rows and modules were duplicated. v8 keys CSS and the
+     * builder registry by that id, so those copies collapse into one module.
+     *
+     * @param mixed $raw
+     * @return array|string
+     */
+    private static function normalize_builder_data( $post_id, $raw, bool $plain_return ) {
+        $is_array = \is_array( $raw );
+        $decoded = $is_array ? $raw : \json_decode( (string) $raw, true );
+        if ( ! \is_array( $decoded ) ) {
+            return $plain_return ? ( \is_string( $raw ) ? $raw : '' ) : array();
+        }
+
+        $changed = false;
+        if ( self::has_legacy_slashes( $decoded ) ) {
+            $decoded = \stripslashes_deep( $decoded );
+            $changed = true;
+        }
+        $seen = array();
+        if ( self::repair_duplicate_element_ids( $decoded, $seen ) ) {
+            $changed = true;
+        }
+        $is_old = $is_array || ( isset( $decoded[0] ) && ! isset( $decoded[0]['element_id'] ) );
+        $saved_json = null;
+        if ( ( $changed || $is_old ) && empty( self::$repairing[ $post_id ] ) ) {
+            self::$repairing[ $post_id ] = true;
+            // Keep Text-mode HTML intact. kses on a public page view would strip style attributes.
+            $res = self::update_builder_meta( (int) $post_id, $decoded, true, true, false, false );
+            unset( self::$repairing[ $post_id ] );
+            if ( ! empty( $res['mid'] ) && \is_string( $res['builder_data'] ) ) {
+                if ( \class_exists( 'Themify_Builder_Stylesheet', false ) ) {
+                    Themify_Builder_Stylesheet::remove_css_files( (int) $post_id );
+                }
+                $saved = \json_decode( $res['builder_data'], true );
+                if ( \is_array( $saved ) ) {
+                    $decoded = $saved;
+                    $saved_json = $res['builder_data'];
+                }
+            }
+        }
+
+        if ( $plain_return ) {
+            if ( $saved_json !== null ) {
+                return $saved_json;
+            }
+            if ( $changed ) {
+                return self::json_remove_unicode( $decoded );
+            }
+            return $is_array ? $decoded : $raw;
+        }
+        return $decoded;
+    }
+
+    /**
+     * @param mixed $data
+     */
+    private static function has_legacy_slashes( $data ): bool {
+        if ( \is_string( $data ) ) {
+            return \str_contains( $data, '\\"' ) || \str_contains( $data, "\\'" );
+        }
+        if ( \is_array( $data ) ) {
+            foreach ( $data as $value ) {
+                if ( self::has_legacy_slashes( $value ) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Keep the first element_id and assign a new one to each later copy.
+     */
+    private static function repair_duplicate_element_ids( array &$nodes, array &$seen ): bool {
+        $changed = false;
+        foreach ( $nodes as &$node ) {
+            if ( ! \is_array( $node ) ) {
+                continue;
+            }
+            if ( isset( $node['element_id'] ) && \is_string( $node['element_id'] ) && $node['element_id'] !== '' ) {
+                $id = $node['element_id'];
+                if ( isset( $seen[ $id ] ) ) {
+                    do {
+                        $id = Themify_Builder_Model::generateID();
+                    } while ( $id === '' || isset( $seen[ $id ] ) );
+                    $node['element_id'] = $id;
+                    $changed = true;
+                }
+                $seen[ $id ] = true;
+            }
+            foreach ( array( 'cols', 'modules' ) as $child_key ) {
+                if ( ! empty( $node[ $child_key ] ) && \is_array( $node[ $child_key ] ) && self::repair_duplicate_element_ids( $node[ $child_key ], $seen ) ) {
+                    $changed = true;
+                }
+            }
+            if ( ! empty( $node['builder_content'] ) && \is_array( $node['builder_content'] ) && self::repair_duplicate_element_ids( $node['builder_content'], $seen ) ) {
+                $changed = true;
+            }
+            if ( empty( $node['mod_settings'] ) || ! \is_array( $node['mod_settings'] ) ) {
+                continue;
+            }
+            foreach ( $node['mod_settings'] as &$setting ) {
+                if ( ! \is_array( $setting ) ) {
+                    continue;
+                }
+                if ( self::is_element_list( $setting ) ) {
+                    if ( self::repair_duplicate_element_ids( $setting, $seen ) ) {
+                        $changed = true;
+                    }
+                    continue;
+                }
+                foreach ( $setting as &$item ) {
+                    if ( \is_array( $item ) && ! empty( $item['builder_content'] ) && \is_array( $item['builder_content'] ) && self::repair_duplicate_element_ids( $item['builder_content'], $seen ) ) {
+                        $changed = true;
+                    }
+                }
+                unset( $item );
+            }
+            unset( $setting );
+        }
+        unset( $node );
+        return $changed;
+    }
+
+    private static function is_element_list( array $list ): bool {
+        if ( ! isset( $list[0] ) || ! \is_array( $list[0] ) ) {
+            return false;
+        }
+        return isset( $list[0]['element_id'] ) || isset( $list[0]['cols'] ) || isset( $list[0]['mod_name'] );
     }
     
     /**
@@ -448,8 +578,10 @@ class ThemifyBuilder_Data_Manager {
     /**
      * Save the builder in post meta
      */
-    public static function update_builder_meta(int $post_id,$data,bool $static_text=true,bool $transaction=true,bool $fire_meta_hooks=true):array{
-        $kses_filter = ! current_user_can( 'unfiltered_html' );
+    public static function update_builder_meta(int $post_id,$data,bool $static_text=true,bool $transaction=true,bool $fire_meta_hooks=true, ?bool $kses_filter=null):array{
+        if ( $kses_filter === null ) {
+            $kses_filter = ! current_user_can( 'unfiltered_html' );
+        }
         if(is_array($data)){
             $builder=self::json_escape( $data, $kses_filter );
         }
@@ -474,7 +606,7 @@ class ThemifyBuilder_Data_Manager {
             $json=null;
             if(isset($builder[0]) && !isset($builder[0]['element_id'])){
                 Themify_Builder_Model::generateElementsIds($builder);
-                return self::update_builder_meta($post_id,$builder,$static_text,$transaction);
+                return self::update_builder_meta($post_id,$builder,$static_text,$transaction,$fire_meta_hooks,$kses_filter);
             }
         }
 

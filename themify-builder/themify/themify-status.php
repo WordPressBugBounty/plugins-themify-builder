@@ -131,6 +131,25 @@ class Themify_System_Status {
     }
 
     /**
+     * ImageMagick version reported by the Imagick extension, or an empty string.
+     */
+    public static function get_imagemagick_version() {
+        if ( ! class_exists( 'Imagick', false ) ) {
+            return '';
+        }
+        try {
+            $imagick = new Imagick();
+            $version = $imagick->getVersion();
+            $imagick->clear();
+            if ( ! empty( $version['versionString'] ) ) {
+                return (string) $version['versionString'];
+            }
+        } catch ( \Throwable $e ) {
+        }
+        return '';
+    }
+
+    /**
      * TF storage table could not be created (same check as "Custom Tables Allowed" on System Status).
      */
     public static function is_themify_custom_tables_unavailable() {
@@ -690,7 +709,11 @@ class Themify_System_Status {
                     if ( self::is_wp_image_editor_unavailable() ) {
                         echo '<mark class="error"><span class="dashicons dashicons-warning"></span> ' . esc_html__( 'No image processing library found. Please contact your web hosting to enable this.', 'themify' ) . '</mark>';
                     } else {
-                        echo '<span class="dashicons dashicons-yes"></span>' . esc_html( _wp_image_editor_choose() );
+                        echo '<span class="dashicons dashicons-yes"></span> ' . esc_html( _wp_image_editor_choose() );
+                        $imagick_version = self::get_imagemagick_version();
+                        if ( $imagick_version !== '' ) {
+                            echo '<br>' . esc_html( $imagick_version );
+                        }
                     }
                     ?>
                 </td>

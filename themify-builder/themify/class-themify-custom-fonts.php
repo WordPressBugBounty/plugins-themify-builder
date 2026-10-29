@@ -264,7 +264,7 @@ if (!class_exists('Themify_Custom_Fonts',false)) :
         public static function render_columns($column, $post_id) {
             if ('font_preview' === $column) {
                 $variations = get_post_meta($post_id, 'variations', true);
-                if (empty($variations)) {
+                if (empty($variations) || !is_array($variations)) {
                     return;
                 }
                 $fonts = array(
@@ -274,21 +274,31 @@ if (!class_exists('Themify_Custom_Fonts',false)) :
                     'svg' => 'svg',
                     'eot' => 'embedded-opentype',
                 );
-                $font_family = get_the_title($post_id);
-                ob_start();
-                foreach ($variations as $var):
-                    $src = '';
+                $font_family = self::css_string(get_the_title($post_id));
+                $font_face = '';
+                foreach ($variations as $var) {
+                    if (!is_array($var)) {
+                        continue;
+                    }
+                    $src = array();
                     foreach ($fonts as $type => $format) {
-                        $src .= !empty($var[$type]) ? 'url(\'' . $var[$type] . '\') format(\'' . $format . '\'),' : '';
+                        if (empty($var[$type])) {
+                            continue;
+                        }
+                        $url = self::css_font_url($var[$type]);
+                        if ($url === '') {
+                            continue;
+                        }
+                        $src[] = "url('" . $url . "') format('" . $format . "')";
                     }
                     list($weight_min, $weight_max) = self::get_weight_range($var);
-                    $font_weight = self::is_variable($var) ? $weight_min . ' ' . $weight_max : $weight_min;
-                    ?>
-                    @font-face{font-family:'<?php echo $font_family; ?>';font-weight:<?php echo $font_weight; ?>;font-style:<?php echo $var['style']; ?>;src:<?php echo rtrim($src, ','); ?>;    }
-                    <?php
-                endforeach;
-                $font_face = ob_get_clean();
-                printf('<style>%s</style><span style="font-family: \'%s\';">%s</span>', trim($font_face), $font_family, __('Themify makes your dreams come true.', 'themify'));
+                    $font_weight = self::is_variable($var) ? (int) $weight_min . ' ' . (int) $weight_max : (int) $weight_min;
+                    $font_face .= "@font-face{font-family:'" . $font_family . "';font-weight:" . $font_weight . ';font-style:' . self::font_style(isset($var['style']) ? $var['style'] : '') . ';src:' . implode(',', $src) . ';}';
+                }
+                if ($font_face === '') {
+                    return;
+                }
+                printf('<style>%s</style><span style="font-family: \'%s\';">%s</span>', $font_face, $font_family, esc_html(__('Themify makes your dreams come true.', 'themify')));
             }
         }
 
@@ -331,7 +341,44 @@ if (!class_exists('Themify_Custom_Fonts',false)) :
          * Whether a variation is a variable font
          */
         private static function is_variable($data): bool {
-            return !empty($data['variable']);
+            if (!is_array($data) || empty($data['variable']) || !is_scalar($data['variable'])) {
+                return false;
+            }
+            return in_array(strtolower((string) $data['variable']), array('1', 'on', 'yes', 'true'), true);
+        }
+
+        private static function font_style($style): string {
+            $style = is_scalar($style) ? strtolower((string) $style) : '';
+            return in_array($style, array('normal', 'italic', 'oblique'), true) ? $style : 'normal';
+        }
+
+        /**
+         * Escape a token used inside a quoted CSS string.
+         * Hex escapes survive both a CSS file and a <style> element.
+         */
+        private static function css_string($value): string {
+            $value = wp_strip_all_tags(is_scalar($value) ? (string) $value : '');
+            $value = str_replace(array("\0", "\n", "\r", "\f"), '', $value);
+            $out = '';
+            $len = strlen($value);
+            for ($i = 0; $i < $len; $i++) {
+                $char = $value[$i];
+                $ord = ord($char);
+                if ($ord < 32 || $char === '\\' || $char === '"' || $char === "'" || $char === '<' || $char === '>' || $char === '(' || $char === ')') {
+                    $out .= sprintf('\\%X ', $ord);
+                } else {
+                    $out .= $char;
+                }
+            }
+            return $out;
+        }
+
+        private static function css_font_url($url): string {
+            if (!is_scalar($url)) {
+                return '';
+            }
+            $url = esc_url_raw(trim((string) $url));
+            return $url === '' ? '' : self::css_string($url);
         }
 
         private static function normalize_weight($weight): string {
@@ -357,6 +404,9 @@ if (!class_exists('Themify_Custom_Fonts',false)) :
          * @return int[]
          */
         private static function get_weight_range($data): array {
+            if (!is_array($data)) {
+                return array(400, 400);
+            }
             $min = (int) self::normalize_weight(!empty($data['weight']) ? $data['weight'] : '400');
             if (!self::is_variable($data)) {
                 return array($min, $min);
@@ -385,7 +435,10 @@ if (!class_exists('Themify_Custom_Fonts',false)) :
             $vars = array();
             if (!empty($variants) && is_array($variants)) {
                 foreach ($variants as $var) {
-                    $style = !empty($var['style']) ? $var['style'] : 'normal';
+                    if (!is_array($var)) {
+                        continue;
+                    }
+                    $style = self::font_style(!empty($var['style']) ? $var['style'] : 'normal');
                     list($min, $max) = self::get_weight_range($var);
                     if (self::is_variable($var)) {
                         for ($w = $min; $w <= $max; $w += 100) {
@@ -549,29 +602,42 @@ if (!class_exists('Themify_Custom_Fonts',false)) :
             $font_face = '';
             $src = array();
             $types = array('woff2', 'woff', 'eot', 'ttf', 'svg');
+            if (!is_array($data)) {
+                return $font_face;
+            }
             foreach ($types as $type) {
-                if (empty($data[$type])) {
+                if (empty($data[$type]) || !is_scalar($data[$type])) {
                     continue;
                 }
+                $url = (string) $data[$type];
                 if ('svg' === $type) {
-                    $data[$type] .= '#' . str_replace(' ', '', $font_family);
+                    $fragment = preg_replace('/[^A-Za-z0-9_-]/', '', str_replace(' ', '', (string) $font_family));
+                    if ($fragment !== '') {
+                        $url .= '#' . $fragment;
+                    }
                 }
 
-                $src[] = self::get_font_src_per_type($type, $data[$type]);
+                $src_part = self::get_font_src_per_type($type, $url);
+                if ($src_part !== '') {
+                    $src[] = $src_part;
+                }
             }
             if (empty($src)) {
                 return $font_face;
             }
             list($weight_min, $weight_max) = self::get_weight_range($data);
-            $font_weight = self::is_variable($data) ? $weight_min . ' ' . $weight_max : $weight_min;
+            $font_weight = self::is_variable($data) ? (int) $weight_min . ' ' . (int) $weight_max : (int) $weight_min;
             $font_face = '@font-face{' . PHP_EOL;
-            $font_face .= "\tfont-family:'" . $font_family . "';" . PHP_EOL;
-            $font_face .= "\tfont-style:" . $data['style'] . ';' . PHP_EOL;
+            $font_face .= "\tfont-family:'" . self::css_string($font_family) . "';" . PHP_EOL;
+            $font_face .= "\tfont-style:" . self::font_style(isset($data['style']) ? $data['style'] : '') . ';' . PHP_EOL;
             $font_face .= "\tfont-weight:" . $font_weight . ';' . PHP_EOL;
             $font_face .= "\tfont-display:swap;" . PHP_EOL;
 
             if (!empty($data['eot'])) {
-                $font_face .= "\tsrc:url('" . esc_attr($data['eot']) . "');" . PHP_EOL;
+                $eot = self::css_font_url($data['eot']);
+                if ($eot !== '') {
+                    $font_face .= "\tsrc:url('" . $eot . "');" . PHP_EOL;
+                }
             }
 
             $font_face .= "\tsrc:" . implode(',' . PHP_EOL . "\t\t", $src) . PHP_EOL . '}';
@@ -587,18 +653,22 @@ if (!class_exists('Themify_Custom_Fonts',false)) :
          * @return string
          */
         private static function get_font_src_per_type($type, $url) {
-            $src = 'url(\'' . esc_attr($url) . '\') ';
+            $safe_url = self::css_font_url($url);
+            if ($safe_url === '') {
+                return '';
+            }
+            $src = "url('" . $safe_url . "') ";
             switch ($type) {
                 case 'woff':
                 case 'woff2':
                 case 'svg':
-                    $src .= 'format(\'' . $type . '\')';
+                    $src .= "format('" . $type . "')";
                     break;
                 case 'ttf':
-                    $src .= 'format(\'truetype\')';
+                    $src .= "format('truetype')";
                     break;
                 case 'eot':
-                    $src = 'url(\'' . esc_attr($url) . '?#iefix\') format(\'embedded-opentype\')';
+                    $src = "url('" . $safe_url . "?#iefix') format('embedded-opentype')";
                     break;
             }
             return $src;

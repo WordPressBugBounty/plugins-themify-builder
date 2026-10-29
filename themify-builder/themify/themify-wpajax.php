@@ -428,9 +428,6 @@ function themify_clear_all_concate(){
         $data=null;
         }
     }
-    if ( class_exists( 'Themify_Builder_Stylesheet', false ) ) {
-        Themify_Builder_Stylesheet::regenerate_css_files( 'all' === $type ? 'all' : '' );
-    }
     Themify_Enqueue_Assets::clearConcateCss($type);
     wp_send_json_success();
 }

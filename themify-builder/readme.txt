@@ -4,7 +4,7 @@ Plugin Name: Themify Builder
 Tags: builder, drag-and-drop, page-builder, drag-and-drop-builder, visual-builder
 Requires at least: 5.2
 Tested up to: 7.1.3
-Stable tag: 7.8.4
+Stable tag: 7.8.5
 License: GPL v2
 License URI: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 
@@ -51,3 +51,8 @@ The Builder is modular in design and is optimized for better performance resourc
 == Changelog ==
 
 The changelog is located at: https://themify.org/changelogs/themify-builder.txt
+
+== Frequently Asked Questions ==
+= Where do I report security bugs found in this plugin? =
+
+Please report security bugs found in the source code of the Themify Builder plugin through the [Patchstack Vulnerability Disclosure  Program](https://patchstack.com/database/vdp/9e5fbdbc-d792-46b7-a491-560c07a0a1dc). The Patchstack team will assist you with verification, CVE assignment, and notify the developers of this plugin.
