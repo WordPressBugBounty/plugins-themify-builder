@@ -251,10 +251,10 @@ export class Module extends BaseStyles {
             this.get_expand('bg', [
                 this.get_tab({
                     n: [
-                        this.get_color(' .image-content', 'c_b_c', 'bg_c', 'background-color')
+                        this.get_image(' .image-content', 'c_b_i', 'c_b_c', 'c_b_r', 'c_b_p')
                     ],
                     h: [
-                        this.get_color(' .image-content', 'c_b_c', 'bg_c', 'background-color', 'h')
+                        this.get_image(' .image-content', 'c_b_i', 'c_b_c', 'c_b_r', 'c_b_p', 'h')
                     ]
                 })
             ]), // Background

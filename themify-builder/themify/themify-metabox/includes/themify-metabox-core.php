@@ -717,12 +717,19 @@ class Themify_Metabox {
             return $json;
         }
 
-        // Legacy exports used PHP serialize; never instantiate classes.
-        if ( is_serialized( $raw ) ) {
-            return @unserialize( $raw, array( 'allowed_classes' => false ) );
+        // Imports are one serialized string. Saved options are two: the old
+        // saver passed serialize() into add_option(), and WordPress serializes
+        // that string again. Unwrap each layer. Never instantiate classes.
+        $value = $raw;
+        for ( $i = 0; $i < 2 && is_string( $value ) && is_serialized( $value ); $i++ ) {
+            $decoded = @unserialize( $value, array( 'allowed_classes' => false ) );
+            if ( $decoded === false && $value !== 'b:0;' ) {
+                return null;
+            }
+            $value = $decoded;
         }
 
-        return null;
+        return is_array( $value ) ? $value : null;
     }
 
     /**
@@ -857,6 +864,9 @@ class Themify_Metabox {
             return $default;
         }
         $data = self::decode_swatch_value( $raw );
+        if ( ! is_array( $data ) ) {
+            return $default;
+        }
         $clean = self::sanitize_swatches( $data, $type );
         if ( self::swatches_contain_object( $data ) ) {
             self::store_swatches( $option_key, $clean );

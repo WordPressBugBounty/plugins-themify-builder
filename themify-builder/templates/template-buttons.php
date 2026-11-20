@@ -169,7 +169,10 @@ foreach ($fields_args['content_button'] as $content) {
             $content['id'] = substr($content['id'], 1);
         }
     }
-    if ($content['onclick'] !== '') {
+    // An absent trust marker is legacy saved content. New untrusted scripts are
+    // removed by the save handler; an explicit '0' disables execution.
+    $onclick_allowed = !isset($content['onclick_trusted']) || (string) $content['onclick_trusted'] !== '0';
+    if ($onclick_allowed && isset($content['onclick']) && is_string($content['onclick']) && $content['onclick'] !== '') {
         $link_attr[] = 'onclick="' . esc_attr($content['onclick']) . '"';
     }
     $custom_attrs = $content['custom_attrs'];
@@ -202,7 +205,7 @@ foreach ($fields_args['content_button'] as $content) {
     ?>
         <div class="module-buttons-item tf_in_flx">
         <?php if ($content['link'] !== ''): ?>
-                <a href="<?php echo esc_url($content['link']) ?>" class="<?php echo implode(' ', $link_css_clsss) ?>" <?php echo implode(' ', $link_attr) ?><?php echo $content['title'] !== '' ? ' title="' . esc_attr($content['title']) . '"' : ''; ?><?php echo $content['id'] ? ' id="' . esc_attr($content['id']) . '"' : ''; ?>>
+                <a href="<?php echo esc_url($content['link']) ?>" class="<?php echo esc_attr(implode(' ', $link_css_clsss)); ?>" <?php echo implode(' ', $link_attr) ?><?php echo $content['title'] !== '' ? ' title="' . esc_attr($content['title']) . '"' : ''; ?><?php echo $content['id'] ? ' id="' . esc_attr($content['id']) . '"' : ''; ?>>
         <?php endif; ?>
             <?php if ($icon !== '' && $content['icon_alignment'] !== 'right'): ?>
                 <?php echo $icon ?>

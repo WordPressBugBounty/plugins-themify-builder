@@ -33,6 +33,9 @@ class ThemifyBuilder_Data_Manager {
     /** Posts whose legacy layout is being repaired in this request. */
     private static $repairing = array();
 
+    /** Keep stored button scripts instead of treating this write as a new edit. */
+    private static $preserve_button_scripts = false;
+
 
 
     /**
@@ -229,9 +232,28 @@ class ThemifyBuilder_Data_Manager {
             $custom_js = null;
         }
         $silent = ! empty( $save_options['silent'] );
+        $preserve_button_scripts = ! empty( $save_options['preserve_button_scripts'] );
+        if ( $preserve_button_scripts ) {
+            self::$preserve_button_scripts = true;
+        }
+        // A user who cannot store unfiltered HTML must not change, clear, or replace Custom JS.
+        if ( $custom_js !== null && ! themify_builder_can_edit_custom_js( $post_id ) ) {
+            $custom_js = null;
+        }
+        $update_custom_js = $custom_js !== null;
+        if ( $update_custom_js ) {
+            if ( ! is_string( $custom_js ) ) {
+                $custom_js = '';
+            } else {
+                $custom_js = themify_sanitize_builder_custom_js( $custom_js );
+            }
+        }
         try{
             $wpdb->query('START TRANSACTION');
             $result=self::update_builder_meta( $post_id, $builder_data, $action !== 'backend', false, ! $silent );
+            if ( $preserve_button_scripts ) {
+                self::$preserve_button_scripts = false;
+            }
             unset($builder_data);
             if(!empty($result['mid'])){
                 $isRevision=wp_is_post_revision($post_id);
@@ -259,15 +281,17 @@ class ThemifyBuilder_Data_Manager {
                     }
                     do_action( 'themify_builder_custom_css_updated', $post_id,$action );
                 }
-                if ( $custom_js!==null ) {
-                    if(!empty($custom_js)){
-                        update_metadata( 'post', $post_id, 'tbp_custom_js', $custom_js);
+                if ( $update_custom_js ) {
+                    if ( $custom_js !== '' ) {
+                        update_metadata( 'post', $post_id, 'tbp_custom_js', $custom_js );
+                        update_metadata( 'post', $post_id, '_tbp_custom_js_trusted', '1' );
                         $result['custom_js'] = $custom_js;
+                    } else {
+                        delete_metadata( 'post', $post_id, 'tbp_custom_js' );
+                        delete_metadata( 'post', $post_id, '_tbp_custom_js_trusted' );
+                        $result['custom_js'] = '';
                     }
-                    else{
-                        delete_metadata( 'post', $post_id, 'tbp_custom_js');
-                    }
-                    do_action( 'themify_builder_custom_js_updated', $post_id,$action );
+                    do_action( 'themify_builder_custom_js_updated', $post_id, $action );
                 }
                 $wpdb->query('COMMIT');
                 if ( $isRevision === false && ! $silent ) {
@@ -286,11 +310,23 @@ class ThemifyBuilder_Data_Manager {
         }
         catch(Throwable  $e){   
             $result['mid']=false;
+            self::$preserve_button_scripts = false;
             $wpdb->query('ROLLBACK');
         }
         return $result;
     }
     
+    /**
+     * Keys whose values are builder element ids (or references to them).
+     */
+    private static function is_element_identifier_key( $key ): bool {
+        return \is_string( $key ) && (
+            $key === 'element_id'
+            || \strpos( $key, 'unstick_when_el_row_id' ) === 0
+            || \strpos( $key, 'unstick_when_el_mod_id' ) === 0
+        );
+    }
+
     /**
      * Sanitize Builder data before saving
      *
@@ -299,6 +335,19 @@ class ThemifyBuilder_Data_Manager {
     private static function json_escape(array &$arr, bool $kses_filter = false ):array{
         foreach($arr as $k=>&$v){
             if(is_string($v)){
+                if ( self::is_element_identifier_key( $k ) ) {
+                    $clean = Themify_Builder_Model::sanitize_element_id( $v );
+                    if ( $k === 'element_id' ) {
+                        $arr[$k] = $clean !== '' ? $clean : Themify_Builder_Model::generateID();
+                    }
+                    elseif ( $clean === '' ) {
+                        unset( $arr[$k] );
+                    }
+                    else {
+                        $arr[$k] = $clean;
+                    }
+                    continue;
+                }
                 if(trim($v)==='' && !is_numeric($k)){
                     unset($arr[$k]);
                 }
@@ -324,7 +373,7 @@ class ThemifyBuilder_Data_Manager {
                         $arr[$k]=\is_array($json)?self::json_escape($json, $kses_filter ): ( $kses_filter===true ? \wp_kses_post( $v ) : $v );
                     }
                 } 
-                elseif ( $kses_filter===true ) {
+                elseif ( $kses_filter===true && $k !== 'onclick' && $k !== 'onclick_trusted' ) {
                     $arr[$k] = \wp_kses_post( $v );
                 }
             }
@@ -353,6 +402,15 @@ class ThemifyBuilder_Data_Manager {
         if ( in_array( $mod_name, array( 'slider', 'gallery', 'testimonial-slider' ), true ) && isset( $settings['height_slider'] ) ) {
             $settings['height_slider'] = themify_sanitize_slider_height( $settings['height_slider'] );
         }
+        if ( $mod_name === 'buttons' && isset( $settings['content_button'] ) ) {
+            if ( is_string( $settings['content_button'] ) ) {
+                $decoded = json_decode( $settings['content_button'], true );
+                $settings['content_button'] = is_array( $decoded ) ? $decoded : array();
+            }
+            if ( is_array( $settings['content_button'] ) ) {
+                $settings['content_button'] = self::sanitize_button_items( $settings['content_button'], themify_builder_can_edit_custom_js() );
+            }
+        }
         if ( $mod_name === 'map' ) {
             if ( isset( $settings['b_width_map'] ) ) {
                 $settings['b_width_map'] = preg_replace( '/[^0-9.]/', '', (string) $settings['b_width_map'] );
@@ -374,6 +432,441 @@ class ThemifyBuilder_Data_Manager {
             }
         }
         return $settings;
+    }
+
+    /**
+     * Stable id for one button. Client input is reduced to a token.
+     */
+    private static function button_item_uid( $value ): string {
+        return Themify_Builder_Model::sanitize_element_id( is_string( $value ) ? $value : '' );
+    }
+
+    private static function new_button_uid(): string {
+        return 'b' . Themify_Builder_Model::generateID();
+    }
+
+    /**
+     * Fingerprint of a button's saved settings, excluding its script and id.
+     */
+    private static function button_item_fingerprint( array $item, bool $include_label ): string {
+        $copy = $item;
+        unset( $copy['onclick'], $copy['onclick_trusted'], $copy['_onclick_keep'], $copy['_event_attrs_keep'], $copy['btn_uid'] );
+        if ( isset( $copy['custom_attr_name'] ) && themify_is_event_handler_attr( $copy['custom_attr_name'] ) ) {
+            unset( $copy['custom_attr_name'], $copy['custom_attr_value'] );
+        }
+        if ( isset( $copy['custom_attrs'] ) ) {
+            $attrs = is_string( $copy['custom_attrs'] ) ? json_decode( $copy['custom_attrs'], true ) : $copy['custom_attrs'];
+            if ( is_array( $attrs ) ) {
+                $attrs = array_values( array_filter( $attrs, function( $attr ) {
+                    return is_array( $attr ) && ! themify_is_event_handler_attr( isset( $attr['name'] ) ? $attr['name'] : '' );
+                } ) );
+                if ( $attrs === array() ) {
+                    unset( $copy['custom_attrs'] );
+                } else {
+                    $copy['custom_attrs'] = $attrs;
+                }
+            }
+        }
+        if ( ! $include_label ) {
+            unset( $copy['label'] );
+        }
+        return md5( self::button_signature_piece( $copy ) );
+    }
+
+    private static function button_signature_piece( $value ): string {
+        if ( is_array( $value ) ) {
+            if ( $value === array() ) {
+                return '';
+            }
+            $is_list = true;
+            $expected = 0;
+            foreach ( $value as $key => $unused ) {
+                if ( $key !== $expected ) {
+                    $is_list = false;
+                    break;
+                }
+                $expected++;
+            }
+            if ( $is_list ) {
+                $parts = array();
+                foreach ( $value as $child ) {
+                    $parts[] = self::button_signature_piece( $child );
+                }
+                return '[' . implode( ',', $parts ) . ']';
+            }
+            ksort( $value );
+            $parts = array();
+            foreach ( $value as $key => $child ) {
+                $piece = self::button_signature_piece( $child );
+                if ( $piece === '' ) {
+                    continue;
+                }
+                $parts[] = $key . ':' . $piece;
+            }
+            return $parts === array() ? '' : '{' . implode( ',', $parts ) . '}';
+        }
+        if ( $value === null || $value === false || $value === '' ) {
+            return '';
+        }
+        if ( $value === true ) {
+            return '1';
+        }
+        return (string) $value;
+    }
+
+    /** Legacy event handlers already stored on this button. */
+    private static function saved_button_event_attrs( array $item ): array {
+        $attrs = isset( $item['custom_attrs'] ) ? $item['custom_attrs'] : array();
+        if ( is_string( $attrs ) ) {
+            $attrs = json_decode( $attrs, true );
+        }
+        if ( ! is_array( $attrs ) ) {
+            $attrs = array();
+        }
+        if ( isset( $item['custom_attr_name'] ) ) {
+            $attrs[] = array( 'name' => $item['custom_attr_name'], 'value' => isset( $item['custom_attr_value'] ) ? $item['custom_attr_value'] : '' );
+        }
+        $events = array();
+        foreach ( $attrs as $attr ) {
+            if ( ! is_array( $attr ) || ! isset( $attr['name'] ) || ! is_string( $attr['name'] ) || ! themify_is_event_handler_attr( $attr['name'] ) ) {
+                continue;
+            }
+            $name = trim( $attr['name'] );
+            if ( preg_match( '/^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/', $name ) && isset( $attr['value'] ) && is_string( $attr['value'] ) ) {
+                $events[ strtolower( $name ) ] = array( 'name' => $name, 'value' => $attr['value'] );
+            }
+        }
+        return array_values( $events );
+    }
+
+    private static function button_script_from_item( array $item ): array {
+        return array(
+            'onclick' => isset( $item['onclick'] ) && is_string( $item['onclick'] ) ? $item['onclick'] : '',
+            'onclick_trusted' => isset( $item['onclick_trusted'] ) && (string) $item['onclick_trusted'] === '1' ? '1' : '',
+            'uid' => self::button_item_uid( isset( $item['btn_uid'] ) ? $item['btn_uid'] : '' ),
+            'event_attrs' => self::saved_button_event_attrs( $item ),
+        );
+    }
+
+    /**
+     * Remember each saved button and the settings that identify it.
+     */
+    private static function collect_button_scripts( $data, array &$found ): void {
+        if ( ! is_array( $data ) ) {
+            return;
+        }
+        if ( isset( $data['mod_name'], $data['element_id'], $data['mod_settings']['content_button'] ) && $data['mod_name'] === 'buttons' ) {
+            $button_items = $data['mod_settings']['content_button'];
+            if ( is_string( $button_items ) ) {
+                $button_items = json_decode( $button_items, true );
+            }
+            if ( ! is_array( $button_items ) ) {
+                $button_items = array();
+            }
+            $items = array();
+            foreach ( $button_items as $item ) {
+                if ( ! is_array( $item ) ) {
+                    continue;
+                }
+                $record = self::button_script_from_item( $item );
+                $record['fingerprint'] = self::button_item_fingerprint( $item, true );
+                $record['body'] = self::button_item_fingerprint( $item, false );
+                $items[] = $record;
+            }
+            $found[ (string) $data['element_id'] ] = array(
+                'items' => $items,
+            );
+        }
+        foreach ( $data as $child ) {
+            if ( is_array( $child ) ) {
+                self::collect_button_scripts( $child, $found );
+            }
+        }
+    }
+
+    private static function claim_unique_button( array $previous, array $submitted_values, string $field, array &$claimed_submitted, array &$claimed_stored, array $submitted_uids ): void {
+        $count = array();
+        $stored_index = array();
+        foreach ( $previous as $index => $record ) {
+            $key = $record[ $field ];
+            if ( ! isset( $count[ $key ] ) ) {
+                $count[ $key ] = 0;
+            }
+            $count[ $key ]++;
+            $stored_index[ $key ] = $index;
+        }
+        foreach ( $submitted_values as $index => $key ) {
+            if ( isset( $claimed_submitted[ $index ] ) || ! isset( $count[ $key ] ) || $count[ $key ] !== 1 ) {
+                continue;
+            }
+            $match = $stored_index[ $key ];
+            if ( isset( $claimed_stored[ $match ] ) ) {
+                continue;
+            }
+            $stored_uid = $previous[ $match ]['uid'];
+            $uid = isset( $submitted_uids[ $index ] ) ? $submitted_uids[ $index ] : '';
+            if ( $stored_uid !== '' && $uid !== '' && $uid !== $stored_uid ) {
+                continue;
+            }
+            $claimed_submitted[ $index ] = $match;
+            $claimed_stored[ $match ] = true;
+        }
+    }
+
+    /**
+     * A saved id keeps its script when that button's settings change.
+     * The id is not followed when the original settings still exist on another button.
+     */
+    private static function claim_button_uids( array $previous, array $submitted_uids, array $exact, array &$claimed_submitted, array &$claimed_stored ): void {
+        $indexes_by_uid = array();
+        foreach ( $submitted_uids as $index => $uid ) {
+            if ( $uid === '' ) {
+                continue;
+            }
+            if ( ! isset( $indexes_by_uid[ $uid ] ) ) {
+                $indexes_by_uid[ $uid ] = array();
+            }
+            $indexes_by_uid[ $uid ][] = $index;
+        }
+        foreach ( $previous as $stored_index => $record ) {
+            if ( $record['uid'] === '' || isset( $claimed_stored[ $stored_index ] ) || ! isset( $indexes_by_uid[ $record['uid'] ] ) ) {
+                continue;
+            }
+            $available = array();
+            foreach ( $indexes_by_uid[ $record['uid'] ] as $index ) {
+                if ( ! isset( $claimed_submitted[ $index ] ) ) {
+                    $available[] = $index;
+                }
+            }
+            if ( $available === array() ) {
+                continue;
+            }
+            foreach ( $exact as $index => $fingerprint ) {
+                if ( $fingerprint !== $record['fingerprint'] ) {
+                    continue;
+                }
+                $other_uid = isset( $submitted_uids[ $index ] ) ? $submitted_uids[ $index ] : '';
+                if ( $other_uid !== $record['uid'] ) {
+                    continue 2;
+                }
+            }
+            $chosen = null;
+            if ( count( $available ) === 1 ) {
+                $chosen = $available[0];
+            } else {
+                $same_settings = array();
+                foreach ( $available as $index ) {
+                    if ( isset( $exact[ $index ] ) && $exact[ $index ] === $record['fingerprint'] ) {
+                        $same_settings[] = $index;
+                    }
+                }
+                if ( $same_settings !== array() ) {
+                    $chosen = $same_settings[0];
+                }
+            }
+            if ( $chosen === null ) {
+                continue;
+            }
+            $claimed_submitted[ $chosen ] = $stored_index;
+            $claimed_stored[ $stored_index ] = true;
+        }
+    }
+
+    /**
+     * Put a stored script back on the same button.
+     * A button that already has an id keeps its script when its settings change.
+     */
+    private static function restore_button_scripts( array &$data, array $stored ): void {
+        if ( isset( $data['mod_name'], $data['element_id'], $data['mod_settings']['content_button'] ) && $data['mod_name'] === 'buttons' ) {
+            if ( is_string( $data['mod_settings']['content_button'] ) ) {
+                $decoded_buttons = json_decode( $data['mod_settings']['content_button'], true );
+                $data['mod_settings']['content_button'] = is_array( $decoded_buttons ) ? $decoded_buttons : array();
+            }
+            if ( ! is_array( $data['mod_settings']['content_button'] ) ) {
+                $data['mod_settings']['content_button'] = array();
+            }
+            $previous = isset( $stored[ (string) $data['element_id'] ]['items'] ) ? $stored[ (string) $data['element_id'] ]['items'] : array();
+            $by_uid = array();
+            foreach ( $previous as $index => $record ) {
+                if ( $record['uid'] !== '' && ! isset( $by_uid[ $record['uid'] ] ) ) {
+                    $by_uid[ $record['uid'] ] = $index;
+                }
+            }
+            $exact = array();
+            $body = array();
+            $submitted_uids = array();
+            foreach ( $data['mod_settings']['content_button'] as $index => $item ) {
+                if ( ! is_array( $item ) ) {
+                    continue;
+                }
+                $submitted_uids[ $index ] = self::button_item_uid( isset( $item['btn_uid'] ) ? $item['btn_uid'] : '' );
+                $exact[ $index ] = self::button_item_fingerprint( $item, true );
+                $body[ $index ] = self::button_item_fingerprint( $item, false );
+            }
+            $claimed_stored = array();
+            $claimed_submitted = array();
+            self::claim_button_uids( $previous, $submitted_uids, $exact, $claimed_submitted, $claimed_stored );
+            self::claim_unique_button( $previous, $exact, 'fingerprint', $claimed_submitted, $claimed_stored, $submitted_uids );
+            $unmatched_body = array();
+            foreach ( $body as $index => $key ) {
+                if ( ! isset( $claimed_submitted[ $index ] ) ) {
+                    $unmatched_body[ $index ] = $key;
+                }
+            }
+            $body_matches = array();
+            $body_claimed_stored = array();
+            self::claim_unique_button( $previous, $unmatched_body, 'body', $body_matches, $body_claimed_stored, $submitted_uids );
+            foreach ( $body_matches as $index => $stored_index ) {
+                if ( isset( $claimed_stored[ $stored_index ] ) ) {
+                    continue;
+                }
+                $claimed_submitted[ $index ] = $stored_index;
+                $claimed_stored[ $stored_index ] = true;
+            }
+            $used_new = array();
+            foreach ( $data['mod_settings']['content_button'] as $index => &$item ) {
+                if ( ! is_array( $item ) ) {
+                    continue;
+                }
+                unset( $item['onclick'], $item['onclick_trusted'], $item['_onclick_keep'], $item['_event_attrs_keep'] );
+                if ( isset( $item['custom_attr_name'] ) && themify_is_event_handler_attr( $item['custom_attr_name'] ) ) {
+                    unset( $item['custom_attr_name'], $item['custom_attr_value'] );
+                }
+                if ( isset( $item['custom_attrs'] ) ) {
+                    $incoming = is_string( $item['custom_attrs'] ) ? json_decode( $item['custom_attrs'], true ) : $item['custom_attrs'];
+                    if ( is_array( $incoming ) ) {
+                        $item['custom_attrs'] = array_values( array_filter( $incoming, function( $attr ) {
+                            return is_array( $attr ) && ! themify_is_event_handler_attr( isset( $attr['name'] ) ? $attr['name'] : '' );
+                        } ) );
+                    }
+                }
+                if ( ! isset( $claimed_submitted[ $index ] ) ) {
+                    $uid = isset( $submitted_uids[ $index ] ) ? $submitted_uids[ $index ] : '';
+                    if ( $uid === '' || isset( $by_uid[ $uid ] ) || isset( $used_new[ $uid ] ) ) {
+                        do {
+                            $uid = self::new_button_uid();
+                        } while ( isset( $by_uid[ $uid ] ) || isset( $used_new[ $uid ] ) );
+                    }
+                    $used_new[ $uid ] = true;
+                    $item['btn_uid'] = $uid;
+                    continue;
+                }
+                $match = $previous[ $claimed_submitted[ $index ] ];
+                $item['_onclick_keep'] = '1';
+                if ( ! empty( $match['event_attrs'] ) ) {
+                    $current_attrs = isset( $item['custom_attrs'] ) && is_array( $item['custom_attrs'] ) ? $item['custom_attrs'] : array();
+                    $item['custom_attrs'] = array_merge( $current_attrs, $match['event_attrs'] );
+                    $item['_event_attrs_keep'] = '1';
+                }
+                $item['btn_uid'] = $match['uid'] !== '' ? $match['uid'] : self::new_button_uid();
+                if ( $match['onclick'] !== '' ) {
+                    $item['onclick'] = $match['onclick'];
+                    if ( $match['onclick_trusted'] === '1' ) {
+                        $item['onclick_trusted'] = '1';
+                    }
+                }
+            }
+            unset( $item );
+        }
+        foreach ( $data as &$child ) {
+            if ( is_array( $child ) ) {
+                self::restore_button_scripts( $child, $stored );
+            }
+        }
+        unset( $child );
+    }
+
+    /**
+     * Give every button one id. A repeated id belongs to the first button only.
+     */
+    private static function assign_button_uids( array &$items ): void {
+        $used = array();
+        foreach ( $items as $i => $item ) {
+            if ( ! is_array( $item ) ) {
+                continue;
+            }
+            $uid = self::button_item_uid( isset( $items[ $i ]['btn_uid'] ) ? $items[ $i ]['btn_uid'] : '' );
+            if ( $uid === '' || isset( $used[ $uid ] ) ) {
+                do {
+                    $uid = self::new_button_uid();
+                } while ( isset( $used[ $uid ] ) );
+            }
+            $used[ $uid ] = true;
+            $items[ $i ]['btn_uid'] = $uid;
+        }
+    }
+
+    /**
+     * Drop event-handler custom attributes. A submitted trust flag is never accepted on its own.
+     */
+    private static function sanitize_button_items( array $items, bool $allow_script ): array {
+        self::assign_button_uids( $items );
+        foreach ( $items as $i => $item ) {
+            if ( ! is_array( $item ) ) {
+                continue;
+            }
+            $keep_script = ! empty( $item['_onclick_keep'] );
+            $keep_events = ! empty( $item['_event_attrs_keep'] );
+            unset( $items[ $i ]['_onclick_keep'], $items[ $i ]['_event_attrs_keep'] );
+            if ( self::$preserve_button_scripts ) {
+                if ( ! isset( $item['onclick'] ) || ! is_string( $item['onclick'] ) || $item['onclick'] === '' ) {
+                    unset( $items[ $i ]['onclick'], $items[ $i ]['onclick_trusted'] );
+                } elseif ( ! isset( $item['onclick_trusted'] ) || (string) $item['onclick_trusted'] !== '1' ) {
+                    unset( $items[ $i ]['onclick_trusted'] );
+                } else {
+                    $items[ $i ]['onclick_trusted'] = '1';
+                }
+            } elseif ( $allow_script ) {
+                if ( isset( $item['onclick'] ) && is_string( $item['onclick'] ) && $item['onclick'] !== '' ) {
+                    $items[ $i ]['onclick_trusted'] = '1';
+                } else {
+                    unset( $items[ $i ]['onclick'], $items[ $i ]['onclick_trusted'] );
+                }
+            } elseif ( ! $keep_script ) {
+                unset( $items[ $i ]['onclick'], $items[ $i ]['onclick_trusted'] );
+            }
+            if ( isset( $item['custom_attr_name'] ) && self::is_disallowed_button_attr( $item['custom_attr_name'] ) && ! ( $allow_script || $keep_events || self::$preserve_button_scripts ) ) {
+                unset( $items[ $i ]['custom_attr_name'], $items[ $i ]['custom_attr_value'] );
+            }
+            if ( ! isset( $item['custom_attrs'] ) ) {
+                continue;
+            }
+            $attrs = $item['custom_attrs'];
+            $encoded = false;
+            if ( is_string( $attrs ) ) {
+                $decoded = json_decode( $attrs, true );
+                if ( ! is_array( $decoded ) ) {
+                    continue;
+                }
+                $attrs = $decoded;
+                $encoded = true;
+            }
+            if ( ! is_array( $attrs ) ) {
+                unset( $items[ $i ]['custom_attrs'] );
+                continue;
+            }
+            $clean = array();
+            foreach ( $attrs as $attr ) {
+                if ( ! is_array( $attr ) || ( self::is_disallowed_button_attr( isset( $attr['name'] ) ? $attr['name'] : '' ) && ! ( $allow_script || $keep_events || self::$preserve_button_scripts ) ) ) {
+                    continue;
+                }
+                $clean[] = $attr;
+            }
+            if ( $clean === array() ) {
+                unset( $items[ $i ]['custom_attrs'] );
+            } else {
+                $items[ $i ]['custom_attrs'] = $encoded ? wp_json_encode( $clean ) : $clean;
+            }
+        }
+        return $items;
+    }
+
+    /**
+     * Event-handler names are reserved for the dedicated onclick field.
+     */
+    private static function is_disallowed_button_attr( $name ): bool {
+        $name = preg_replace( '/[^a-zA-Z0-9_:\-.]/', '', preg_replace( '/\s+/', '-', trim( (string) $name ) ) );
+        return $name === '' || themify_is_event_handler_attr( $name );
     }
 
     /**
@@ -579,8 +1072,22 @@ class ThemifyBuilder_Data_Manager {
      * Save the builder in post meta
      */
     public static function update_builder_meta(int $post_id,$data,bool $static_text=true,bool $transaction=true,bool $fire_meta_hooks=true, ?bool $kses_filter=null):array{
+        $explicit_keep = ( $kses_filter === false );
         if ( $kses_filter === null ) {
             $kses_filter = ! current_user_can( 'unfiltered_html' );
+        }
+        $previous_preserve = self::$preserve_button_scripts;
+        if ( $explicit_keep ) {
+            self::$preserve_button_scripts = true;
+        }
+        if ( is_array( $data ) && ! self::$preserve_button_scripts && ! themify_builder_can_edit_custom_js( $post_id ) ) {
+            $stored_scripts = array();
+            $raw = get_post_meta( $post_id, self::META_KEY, true );
+            $old = is_array( $raw ) ? $raw : json_decode( (string) $raw, true );
+            if ( is_array( $old ) ) {
+                self::collect_button_scripts( $old, $stored_scripts );
+            }
+            self::restore_button_scripts( $data, $stored_scripts );
         }
         if(is_array($data)){
             $builder=self::json_escape( $data, $kses_filter );
@@ -596,6 +1103,7 @@ class ThemifyBuilder_Data_Manager {
         else{
             $builder=array();
         }
+        self::$preserve_button_scripts = $previous_preserve;
         unset($data);
 
         if(!empty($builder) ){

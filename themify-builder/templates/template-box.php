@@ -42,7 +42,7 @@ if ($fields_args['color_box'] === 'default') {
 }
 if ($fields_args['icon'] !== '') {
     Themify_Builder_Model::load_module_self_style($mod_name, 'box-icon');
-    $icon_color = $fields_args['icon_color'] !== '' ? ' style="color:' . Themify_Builder_Stylesheet::get_rgba_color($fields_args['icon_color']) . '"' : '';
+    $icon_color = $fields_args['icon_color'] !== '' ? ' style="color:' . esc_attr(Themify_Builder_Stylesheet::get_rgba_color($fields_args['icon_color'])) . '"' : '';
 }
 
 $inner_container_classes = implode(' ', apply_filters('themify_builder_module_inner_classes', array(

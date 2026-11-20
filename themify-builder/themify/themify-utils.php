@@ -500,7 +500,11 @@ function themify_check(string $var, bool $data_only = false):bool {
 function themify_get(string $var, $default = null, bool $data_only = false) {
     $data = themify_get_data();
     if (isset($data[$var]) && $data[$var] !== '') {
-        return $data[$var];
+        $value = $data[$var];
+        if (is_string($value)) {
+            $value = themify_translate_admin_setting($var, $value);
+        }
+        return $value;
     } elseif ($data_only !== true) {
         global $post;
 
@@ -706,6 +710,17 @@ function themify_sanitize_border_style( $value, $default = 'solid' ) {
 }
 
 /**
+ * Whether an HTML attribute name is an event handler, including namespaced names.
+ */
+function themify_is_event_handler_attr( $name ): bool {
+    $name = strtolower( (string) $name );
+    if ( strpos( $name, ':' ) !== false ) {
+        $name = substr( $name, strrpos( $name, ':' ) + 1 );
+    }
+    return strncmp( $name, 'on', 2 ) === 0;
+}
+
+/**
  * Sanitize inline CSS declarations for style attributes.
  *
  * @since 7.0
@@ -811,6 +826,61 @@ function themify_sanitize_builder_custom_js( $js ) {
     $js = preg_replace( '/<\/script/i', '', $js );
     return $js;
 }
+
+/**
+ * Preserve scripts saved before trust metadata was introduced, regardless of the
+ * current post author. New script writes are gated by can_edit_custom_js().
+ * An explicit untrusted flag still blocks execution.
+ */
+function themify_builder_custom_js_is_trusted( $post_id ): bool {
+    $post_id = (int) $post_id;
+    if ( $post_id <= 0 ) {
+        return false;
+    }
+    $flag = get_post_meta( $post_id, '_tbp_custom_js_trusted', true );
+    if ( $flag === '1' || $flag === 1 ) {
+        return true;
+    }
+    if ( $flag === '0' || $flag === 0 ) {
+        return false;
+    }
+    // No trust flag means legacy content, not a newly authorized write.
+    return true;
+}
+
+/**
+ * Check permission to manage Themify Builder page-level Custom JavaScript.
+ *
+ * On Multisite, permit Administrators and Editors of the current subsite to
+ * manage scripts only in posts they can edit. Do not change WordPress's global
+ * unfiltered_html capability or extend this permission to Button event handlers.
+ *
+ * @param int $post_id Optional post (or revision) being edited.
+ * @return bool
+ */
+function themify_builder_can_edit_custom_js( $post_id = 0 ): bool {
+    $post_id = (int) $post_id;
+    if ( $post_id > 0 ) {
+        $parent = wp_is_post_revision( $post_id );
+        if ( $parent ) {
+            $post_id = (int) $parent;
+        }
+        if ( ! current_user_can( 'edit_post', $post_id ) ) {
+            return false;
+        }
+    }
+    if ( current_user_can( 'unfiltered_html' ) ) {
+        return true;
+    }
+    if ( ! is_multisite() || ( defined( 'DISALLOW_UNFILTERED_HTML' ) && DISALLOW_UNFILTERED_HTML ) ) {
+        return false;
+    }
+    $user = wp_get_current_user();
+    return $user && $user->exists()
+        && ( in_array( 'administrator', (array) $user->roles, true )
+            || in_array( 'editor', (array) $user->roles, true ) );
+}
+
 
 if (!function_exists('themify_get_image_sizes_list')) {
 

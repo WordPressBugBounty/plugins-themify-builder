@@ -58,7 +58,8 @@ function themify_get_data($reinit=false,$from=false):array {
                 $dir.=get_current_blog_id().DIRECTORY_SEPARATOR;
             }
             $prefix='themify_settings_';
-            $fname=$prefix.basename(dirname(__DIR__)).'_'.THEMIFY_VERSION.'_'.Themify_Enqueue_Assets::$themeVersion;
+            // _src drops caches written before admin-text source restoration, including the earlier _r files.
+            $fname=$prefix.basename(dirname(__DIR__)).'_'.THEMIFY_VERSION.'_'.Themify_Enqueue_Assets::$themeVersion.'_src';
             $orig=$fname.'.php';
             if($reinit!==true && $from!=='db' && is_file($dir.$orig)){
                 include $dir.$orig;
@@ -69,14 +70,17 @@ function themify_get_data($reinit=false,$from=false):array {
         }
         if($data===null || $reinit===true){
             $data=get_option( 'themify_data', array() );
-            if(empty($data)){
+            if(!is_array($data)){
                 $data=array();
             }
+            $defer_cache=false;
+            // Keep other option_themify_data callbacks. Only registered admin texts are put back to the source language.
+            $data=themify_restore_wpml_admin_text_sources($data,$defer_cache);
             themify_sanitize_data($data);
             if($reinit===false){
                 $data = apply_filters( 'themify_get_data', $data );
             }
-            if ( $skip_cache===false ) {
+            if ( $skip_cache===false && $defer_cache===false ) {
                 $tmpName=$dir.uniqid($prefix,true).'.php';
                 if(is_file($dir.$orig) && !Themify_Filesystem::rename($dir.$orig,$tmpName)){
                     Themify_Filesystem::delete($dir.$orig);
@@ -102,6 +106,141 @@ function themify_get_data($reinit=false,$from=false):array {
         }
     }
     return $data;
+}
+
+/**
+ * String Translation is loaded, but the source-option hook is not registered yet.
+ * The translate hook alone is not enough: cache writes stay deferred until restoration can run.
+ */
+function themify_wpml_admin_texts_pending():bool {
+    if(has_filter('wpml_unfiltered_admin_string')){
+        return false;
+    }
+    return defined('WPML_ST_VERSION');
+}
+
+/**
+ * Flat themify_data admin texts. Nested groups are ignored so repeated child names cannot collide.
+ * @return array<string,true>
+ */
+function themify_wpml_admin_text_map():array {
+    static $map=null;
+    if($map!==null){
+        return $map;
+    }
+    if(!has_filter('wpml_unfiltered_admin_string')){
+        return array();
+    }
+    $map=array();
+    $names=get_option('_icl_admin_option_names',array());
+    if(is_array($names) && !empty($names['themify_data']) && is_array($names['themify_data'])){
+        foreach($names['themify_data'] as $key=>$value){
+            if(is_string($key) && $key!=='' && !is_array($value)){
+                $map[$key]=true;
+            }
+        }
+    }
+    return $map;
+}
+
+function themify_is_wpml_admin_text(string $key):bool {
+    $map=themify_wpml_admin_text_map();
+    if(isset($map[$key])){
+        return true;
+    }
+    foreach($map as $pattern=>$_on){
+        if(strpos($pattern,'*')===false){
+            continue;
+        }
+        $regex='#^'.str_replace('\\*','.*',preg_quote($pattern,'#')).'$#';
+        if(preg_match($regex,$key)){
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * These keys are already passed to icl_t( 'Themify', ... ). Do not translate them again as admin texts.
+ */
+function themify_wpml_legacy_string(string $key):bool {
+    return $key==='setting-footer_text_left' || $key==='setting-footer_text_right' || $key==='setting-default_more_text';
+}
+
+/**
+ * Put registered admin texts back to the stored source after get_option().
+ * The source option is read first. Other option_themify_data changes stay in place.
+ * $defer_cache is set when WPML is not ready, so a translated snapshot is not written.
+ */
+function themify_restore_wpml_admin_text_sources(array $data,bool &$defer_cache=false):array {
+    $defer_cache=false;
+    if(themify_wpml_admin_texts_pending()){
+        $defer_cache=true;
+        return $data;
+    }
+    if(!has_filter('wpml_unfiltered_admin_string')){
+        return $data;
+    }
+    $source=apply_filters('wpml_unfiltered_admin_string',null,'themify_data');
+    if(is_string($source)){
+        $source=maybe_unserialize($source);
+    }
+    if(!is_array($source)){
+        $defer_cache=true;
+        return $data;
+    }
+    $map=themify_wpml_admin_text_map();
+    if($map===array()){
+        return $data;
+    }
+    foreach($source as $key=>$value){
+        if(is_string($key) && array_key_exists($key,$data) && themify_is_wpml_admin_text($key)){
+            $data[$key]=$value;
+        }
+    }
+    return $data;
+}
+
+/**
+ * Translate one registered admin text for the active WPML language.
+ * Unregistered settings, admin screens, and legacy Themify-domain strings are unchanged.
+ */
+function themify_translate_admin_setting(string $key,string $value,bool $skip_legacy=true):string {
+    if($value==='' || is_admin() || ($skip_legacy && themify_wpml_legacy_string($key)) || !themify_is_wpml_admin_text($key) || !has_filter('wpml_translate_single_string')){
+        return $value;
+    }
+    $lang=has_filter('wpml_current_language') ? apply_filters('wpml_current_language',null) : null;
+    $lang=is_string($lang) ? $lang : '';
+    static $cache=array();
+    if($lang!=='' && isset($cache[$lang][$key]) && $cache[$lang][$key]['src']===$value){
+        return $cache[$lang][$key]['out'];
+    }
+    $translated=apply_filters('wpml_translate_single_string',$value,'admin_texts_themify_data','[themify_data]'.$key);
+    if(!is_string($translated)){
+        $translated=$value;
+    }
+    if($lang!==''){
+        $cache[$lang][$key]=array('src'=>$value,'out'=>$translated);
+    }
+    return $translated;
+}
+
+/**
+ * Read More text. A Themify-domain translation wins. Admin text is used only when that translation is absent.
+ * icl_t() receives the stored source, not an admin-text translation.
+ */
+function themify_translate_more_text(string $source):string {
+    if($source==='' || is_admin()){
+        return $source;
+    }
+    if(function_exists('icl_t')){
+        $has_legacy=false;
+        $legacy=icl_t('Themify','setting-default_more_text',$source,$has_legacy);
+        if($has_legacy && is_string($legacy) && $legacy!==''){
+            return $legacy;
+        }
+    }
+    return themify_translate_admin_setting('setting-default_more_text',$source,false);
 }
 
 /**

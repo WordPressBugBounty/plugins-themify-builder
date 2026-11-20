@@ -57,19 +57,19 @@ self::sticky_element_props($container_props, $fields_args);
 <!-- module overlay-content -->
 <div <?php echo themify_get_element_attributes($container_props); ?>>
     <?php $container_props = $container_class = $args =null; ?>
-    <a href="<?php echo $is_overlay === true ? '#' . $overlay_id : '#'; ?>" rel="nofollow" class="tb_ov_co_icon_wrapper tf_inline_b<?php echo empty($icon) ? ' tb_ov_no_icon' : ''; ?>">
+    <a href="<?php echo esc_attr( $is_overlay === true ? '#' . $overlay_id : '#' ); ?>" rel="nofollow" class="tb_ov_co_icon_wrapper tf_inline_b<?php echo empty($icon) ? ' tb_ov_no_icon' : ''; ?>">
         <span class="tb_ov_co_icon_outer tf_inline_b"><span class="tb_ov_co_icon tf_box tf_rel tf_inline_b<?php echo empty($icon) ? ' tf_vmiddle' : ''; ?>"><?php echo $icon; ?></span></span>
     <?php echo !empty($fields_args['icon_title']) ? '<span class="tb_ov_co_icon_title tf_vmiddle">' . wp_kses_post( $fields_args['icon_title'] ) . '</span>' : ''; ?>
     </a>
     <?php echo $is_overlay === false ? '<div class="tb_oc_expand_container tb_oc_expand_' . $fields_args['expand_mode'] . '">' : ''; ?>
     <div id="<?php echo esc_attr( $overlay_id ); ?>" style="<?php echo esc_attr( $overlay_style ); ?>" class="tb_oc_overlay tf_scrollbar tf_box<?php echo $is_overlay === true ? ' sidemenu sidemenu-off tf_w tf_h tf_hide tb_content_overlay_' . esc_attr( $fields_args['style'] ) : ' tb_oc_expandable tf_abs tf_w tf_h'; ?>">
         <?php if ($is_overlay === true): ?>
-            <a id="<?php echo $overlay_id; ?>_close" href="javascript:;" rel="nofollow" class="tb_ov_close tf_box"><span class="tb_ov_close_inner tf_close tf_rel"><span class="screen-reader-text"><?php _e('Close Overlay','themify')?></span></span></a>
+            <a id="<?php echo esc_attr( $overlay_id . '_close' ); ?>" href="javascript:;" rel="nofollow" class="tb_ov_close tf_box"><span class="tb_ov_close_inner tf_close tf_rel"><span class="screen-reader-text"><?php _e('Close Overlay','themify')?></span></span></a>
         <?php endif; ?>
         <div class="tb_overlay_content_lp"><?php echo $layoutPart; ?></div>
     </div>
     <?php if (true === $is_overlay): ?>
-        <div class="tb_oc_overlay_layer tf_abs_t" data-id="<?php echo $overlay_id; ?>"></div>
+        <div class="tb_oc_overlay_layer tf_abs_t" data-id="<?php echo esc_attr( $overlay_id ); ?>"></div>
     <?php endif; ?>
     <?php echo $is_overlay === false ? '</div>' : ''; ?>
 

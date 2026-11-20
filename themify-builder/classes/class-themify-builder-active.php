@@ -19,8 +19,8 @@ class Themify_Builder_Active{
                 themify_set_headers(array(
                     'X-FRAME-OPTIONS' => 'SAMEORIGIN',
                     'CONTENT-SECURITY-POLICY' => array(
-                        'img-src' => "https://themify.org https://placehold.co 'unsafe-inline' blob:",
-                        'default-src' => "https://placehold.co 'unsafe-inline' blob:"
+                        'img-src' => "https://themify.org 'unsafe-inline' blob:",
+                        'default-src' => "'unsafe-inline' blob:"
                     )
                 ));
             } 
@@ -215,7 +215,7 @@ class Themify_Builder_Active{
                 'layouts' => Themify_Builder_Model::get_layouts(),
                 'blocks' => 'https://themify.org/public-api/predesigned-rows/',
                 'custom_css' => get_post_meta($id, 'tbp_custom_css', true),
-                'custom_js' => get_post_meta($id, 'tbp_custom_js', true),
+                'allow_custom_js' => themify_builder_can_edit_custom_js( $id ) ? 1 : 0,
                 'post_title' => get_the_title($id),
                 'cf_api_url' => Themify_Custom_Fonts::$api_url,
                 'safe' => themify_get_web_safe_font_list(),
@@ -227,7 +227,8 @@ class Themify_Builder_Active{
                 'memory' => (int) (wp_convert_hr_to_bytes(WP_MEMORY_LIMIT) * MB_IN_BYTES),
                 'imgphp'=>Themify_Builder_Model::is_img_php_disabled(),
                 'admin_url'=>rtrim( get_admin_url(), '/' ),
-                'ext'=>['video'=>$video,'audio'=>$audio,'image'=>$image]
+                'ext'=>['video'=>$video,'audio'=>$audio,'image'=>$image],
+                'allow_button_script' => themify_builder_can_edit_custom_js( $id ) ? 1 : 0,
             ], is_admin() ? 'admin' : 'visual' );
             unset($image,$video,$audio);
             $jsonFiles=Themify_Builder_Component_Module::get_styles_json();
@@ -245,6 +246,9 @@ class Themify_Builder_Active{
             }
             if(empty($vars['custom_css'])){
                 unset($vars['custom_css']);
+            }
+            if ( ! empty( $vars['allow_custom_js'] ) ) {
+                $vars['custom_js'] = get_post_meta( $id, 'tbp_custom_js', true );
             }
             if(empty($vars['custom_js'])){
                 unset($vars['custom_js']);

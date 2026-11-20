@@ -125,13 +125,13 @@ self::sticky_element_props($container_props, $fields_args);
     if($breakpoint>0 && ($menu || ! empty( $fields_args['allow_menu_fallback'] ) || ! empty( $fields_args['mobile_layout_part'] ))):?>
         <style>
             @media(max-width:<?php echo $breakpoint?>px){
-                .<?php echo $element_id?> .menu-module-burger{
+                .<?php echo esc_html( $element_id ); ?> .menu-module-burger{
                     display:inline-block
                 }
-                .<?php echo $element_id?> .module-menu-container{
+                .<?php echo esc_html( $element_id ); ?> .module-menu-container{
                     display:none
                 }
-                .<?php echo $element_id?> .module-menu-container.is-open{
+                .<?php echo esc_html( $element_id ); ?> .module-menu-container.is-open{
                     display:block
                 }
             }

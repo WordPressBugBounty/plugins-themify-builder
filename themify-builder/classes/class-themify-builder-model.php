@@ -836,9 +836,21 @@ final class Themify_Builder_Model {
     }
 
 
+    /**
+     * Element ids are printed into HTML attributes. Allow only a token charset.
+     */
+    public static function sanitize_element_id( $id ): string {
+        if ( ! is_string( $id ) ) {
+            return '';
+        }
+        $id = preg_replace( '/[^A-Za-z0-9_-]/', '', $id );
+        return is_string( $id ) ? $id : '';
+    }
+
     public static function checkUniqId($id):string{
         static $ids=array();
-        if($id!==null && !isset($ids[$id])){
+        $id = self::sanitize_element_id( is_string( $id ) ? $id : '' );
+        if($id!=='' && !isset($ids[$id])){
             $ids[$id] = true;
             return $id;
         }
@@ -871,7 +883,8 @@ final class Themify_Builder_Model {
             }
             $hash .= $h;
         }
-        return $hash;
+        $hash = self::sanitize_element_id( $hash );
+        return $hash !== '' ? $hash : 'id' . rand( 1000, 999999 );
     }
 
 

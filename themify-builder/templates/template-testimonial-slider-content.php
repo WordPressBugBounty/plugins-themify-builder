@@ -63,7 +63,7 @@ if (!empty($settings['tab_content_testimonial'])):
                                         ?>
                                         <svg width="0" height="0" aria-hidden="true" style="visibility:hidden;position:absolute">
                                         <defs>
-                                        <linearGradient id="<?php echo $gid ?>">
+                                        <linearGradient id="<?php echo esc_attr( $gid ); ?>">
                                         <stop offset="<?php echo $decimal * 100 ?>%" class="tb_rating_fill"/>
                                         <stop offset="<?php echo $decimal * 100 ?>%" stop-color="currentColor"/>
                                         </linearGradient>

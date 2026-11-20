@@ -216,7 +216,7 @@ class Themify_Builder_Library_Items {
             if (!empty($custom_css)) {
                 $response['custom_css'] = $custom_css;
             }
-            $custom_js = get_post_meta($id, 'tbp_custom_js', true);
+            $custom_js = themify_builder_can_edit_custom_js( $id ) ? get_post_meta($id, 'tbp_custom_js', true) : '';
             if (!empty($custom_js)) {
                 $response['custom_js'] = $custom_js;
             }

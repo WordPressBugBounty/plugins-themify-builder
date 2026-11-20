@@ -1,15 +1,23 @@
 (api => {
     "use strict";
+    const isEventHandlerAttr = name => {
+        const local = String(name || '').toLowerCase().split(':').pop();
+        return local.startsWith('on');
+    };
     api.ModuleButtons = class extends api.Module {
         constructor(fields) {
             super(fields);
         }
         static getOptions() {
-            return [
+            const options = [
                 {
                     id: 'content_button',
                     type: 'builder',
-                    options: [
+                        options: [
+                        {
+                            id: 'btn_uid',
+                            type: 'hidden'
+                        },
                         {
                             id: 'label',
                             type: 'text',
@@ -359,6 +367,15 @@
                     custom_css: 'css_button'
                 }
             ];
+            // The server enforces the same restriction when saving.
+            // Hide the executable handler control for users who cannot edit it.
+            if (!themifyBuilder.allow_button_script) {
+                const fields = options[0].options.find(field => field.type === 'add_fields');
+                if (fields) {
+                    fields.options = fields.options.filter(field => field.id !== 'onclick');
+                }
+            }
+            return options;
         }
         static default(){
             return {
@@ -461,7 +478,7 @@
                             while(name && !/^[a-zA-Z_:]/.test(name[0])){
                                 name=name.substring(1);
                             }
-                            if(name && !used[name]){
+                            if(name && !used[name] && (themifyBuilder.allow_button_script || !isEventHandlerAttr(name))){
                                 used[name]=true;
                                 cleaned.push({
                                     name,
@@ -604,7 +621,7 @@
                 if (item.btn_class) {
                     link.className += ' ' + item.btn_class;
                 }
-                if (item.onclick) {
+                if (item.onclick && String(item.onclick_trusted) !== '0') {
                     link.setAttribute('onclick', item.onclick);
                 }
                 let customAttrs = item.custom_attrs;

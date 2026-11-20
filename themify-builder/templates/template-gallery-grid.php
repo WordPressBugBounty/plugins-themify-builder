@@ -19,7 +19,8 @@ if ($pagination===true) {
     if ($total <= $settings['gallery_per_page']) {
         $pagination = false;
     } else {
-        $current = isset($_GET['builder_gallery']) ? $_GET['builder_gallery'] : 1;
+        $current = isset($_GET['builder_gallery']) && is_scalar($_GET['builder_gallery']) ? absint($_GET['builder_gallery']) : 1;
+        $current = $current < 1 ? 1 : $current;
         $offset = $settings['gallery_per_page'] * ( $current - 1 );
         $settings['gallery_images'] = array_slice($settings['gallery_images'], $offset, $settings['gallery_per_page'], true);
     }
@@ -27,12 +28,20 @@ if ($pagination===true) {
 $image_attr=array('w'=>$settings['thumb_w_gallery'],'h'=>$settings['thumb_h_gallery'],'image_size'=>$settings['image_size_gallery']);
 $showTitle=$settings['gallery_image_title'] === 'yes';
 $showCaption=$settings['gallery_exclude_caption'] !== 'yes';
-$tableCols=!empty($settings['t_columns'])?$settings['t_columns']:$settings['gallery_columns'];
-$stCols='--gald:'.$settings['gallery_columns'].';--galt:'.$tableCols.';--galm:';
-$stCols.=!empty($settings['m_columns'])?$settings['m_columns']:$tableCols;
+$allowed_cols = array('1', '2', '3', '4', '5', '6', '7', '8', '9');
+$gallery_column = static function ($value, $fallback) use ($allowed_cols) {
+    if (is_int($value)) {
+        $value = (string) $value;
+    }
+    return is_string($value) && in_array($value, $allowed_cols, true) ? $value : $fallback;
+};
+$desktop_cols = $gallery_column(isset($settings['gallery_columns']) ? $settings['gallery_columns'] : '', '3');
+$tableCols = !empty($settings['t_columns']) ? $gallery_column($settings['t_columns'], $desktop_cols) : $desktop_cols;
+$mobile_cols = !empty($settings['m_columns']) ? $gallery_column($settings['m_columns'], $tableCols) : $tableCols;
+$stCols = '--gald:' . $desktop_cols . ';--galt:' . $tableCols . ';--galm:' . $mobile_cols;
 
 ?>
-<div class="module-gallery-grid<?php if($settings['layout_masonry'] === 'masonry'):?> gallery-masonry<?php endif;?>" style="<?php echo $stCols?>"<?php if($pagination===true):?> data-id="<?php echo $args['module_ID']?>"<?php endif;?>>
+<div class="module-gallery-grid<?php if($settings['layout_masonry'] === 'masonry'):?> gallery-masonry<?php endif;?>" style="<?php echo esc_attr( $stCols ); ?>"<?php if($pagination===true):?> data-id="<?php echo esc_attr( $args['module_ID'] ); ?>"<?php endif;?>>
     <?php foreach ($settings['gallery_images'] as $image) :
         $caption = !empty($image->post_excerpt) ? $image->post_excerpt : '';
         $title = $image->post_title;
@@ -54,7 +63,7 @@ $stCols.=!empty($settings['m_columns'])?$settings['m_columns']:$tableCols;
                 esc_attr( $settings['lightbox_title'] ),
                 esc_attr( $caption ),
                 esc_url( $link ),
-                $args['module_ID'],
+                esc_attr( $args['module_ID'] ),
                 ( $settings['lightbox']===true ? ' class="themify_lightbox"' : '' )
             ) : '';
             $link_before = apply_filters('themify_builder_image_link_before', $link_before, $image, $settings);
@@ -70,10 +79,10 @@ $stCols.=!empty($settings['m_columns'])?$settings['m_columns']:$tableCols;
             <?php if (($showTitle===true && $title!=='' ) || ( $showCaption===true && $caption!=='' )) : ?> 
                 <dd class="wp-caption-text gallery-caption">
                     <?php if ($showTitle===true && $title!=='') : ?>
-                        <strong class="themify_image_title tf_block"><?php echo $title ?></strong>
+                        <strong class="themify_image_title tf_block"><?php echo esc_html( $title ); ?></strong>
                     <?php endif; ?>
                     <?php if ($showCaption===true && $caption!=='') : ?>
-                        <span class="themify_image_caption"><?php echo $caption ?></span>
+                        <span class="themify_image_caption"><?php echo wp_kses_post( $caption ); ?></span>
                     <?php endif; ?>
                 </dd>
             <?php endif; ?>

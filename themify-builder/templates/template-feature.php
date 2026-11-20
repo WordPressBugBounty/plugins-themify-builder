@@ -185,7 +185,7 @@ self::sticky_element_props($container_props, $fields_args);
                 <?php if ( $iconType==='both') : ?>
                     <span class="module-feature-icon-wrap tf_abs"<?php if ($fields_args['icon_position'] !== '') : ?> style="transform:rotate(<?php echo esc_attr($fields_args['icon_position']) ?>deg)"<?php endif; ?>>
                         <span class="module-feature-icon tf_inline_b" style="<?php if ($fields_args['icon_position'] !== '') : ?>transform:translateY(-50%) rotate(-<?php echo esc_attr($fields_args['icon_position']) ?>deg); <?php endif; ?>
-                              <?php if ($fields_args['icon_color_feature'] !== '' && $fields_args['stype']!=='l') : ?>color:<?php echo Themify_Builder_Stylesheet::get_rgba_color($fields_args['icon_color_feature']); ?>;<?php endif; ?>
+                              <?php if ($fields_args['icon_color_feature'] !== '' && $fields_args['stype']!=='l') : ?>color:<?php echo esc_attr(Themify_Builder_Stylesheet::get_rgba_color($fields_args['icon_color_feature'])); ?>;<?php endif; ?>
                               <?php if ($insetColor !== '') : ?>background-color:<?php echo $insetColor; ?><?php endif; ?>
                               "><?php echo $icon; ?></span>
                     </span>

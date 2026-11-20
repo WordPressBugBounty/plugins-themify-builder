@@ -308,13 +308,13 @@ if (!function_exists('themify_get_pagenav')) {
             if (Themify_Enqueue_Assets::$themeVersion !== null) {
                 Themify_Enqueue_Assets::loadThemeStyleModule('pagenav');
             }
-            $out = $args['before'] . '<div class="pagenav tf_clear tf_box tf_textr tf_clearfix ' . $args['container_class'] . '">';
+            $out = $args['before'] . '<div class="pagenav tf_clear tf_box tf_textr tf_clearfix ' . esc_attr( $args['container_class'] ) . '">';
             if ($start_page <= 0) {
                 $start_page = 1;
             } elseif ($start_page >= 2 && $pages_to_show < $args['max_page']) {
                 $first_page_text = '&laquo;';
                 $link = $key !== false ? add_query_arg(array($key => 1),$request_url) : get_pagenum_link();
-                $out .= '<a href="' . $link . '" title="' . $first_page_text . '" class="number firstp">&laquo;</a>';
+                $out .= '<a href="' . esc_url( $link ) . '" title="' . $first_page_text . '" class="number firstp">&laquo;</a>';
             }
             if ($args['paged'] > 1 && $pages_to_show < $args['max_page']) {
 
@@ -333,8 +333,8 @@ if (!function_exists('themify_get_pagenav')) {
                 }
             }
             if (($args['paged'] + 1) < $args['max_page'] && $pages_to_show < $args['max_page']) {
-                $link = $key !== false ? add_query_arg(array($key => ($args['paged'] + 1),$request_url)) : get_pagenum_link($args['paged'] + 1);
-                $prefetch .= '<link rel="prefetch" as="document" href="' . $link . '"/>';
+                $link = $key !== false ? add_query_arg(array($key => ($args['paged'] + 1)),$request_url) : get_pagenum_link($args['paged'] + 1);
+                $prefetch .= '<link rel="prefetch" as="document" href="' . esc_url( $link ) . '"/>';
                 $attr = apply_filters('next_posts_link_attributes', '');
                 $out .= '<a href="' . esc_url( $link ) . '" ' . $attr . ' class="number nextp">&rsaquo;</a>';
             }
@@ -757,9 +757,14 @@ if (!function_exists('themify_post_media')) {
 
             global $themify;
             $iseditable = false && Themify_Builder::$frontedit_active === true && $themify->display_content !== 'none'; //temprorary disable
-            $more_text = themify_get('setting-default_more_text', __('More &rarr;', 'themify'), true);
-            if (function_exists('icl_t')) {
-                $more_text = icl_t('Themify', 'setting-default_more_text', $more_text);
+            $more_text = themify_get('setting-default_more_text', '', true);
+            if (!is_string($more_text) || $more_text === '') {
+                $more_text = __('More &rarr;', 'themify');
+                if (function_exists('icl_t')) {
+                    $more_text = icl_t('Themify', 'setting-default_more_text', $more_text);
+                }
+            } else {
+                $more_text = themify_translate_more_text($more_text);
             }
             ?>
         <div class="entry-content<?php if ($iseditable === true && $themify->display_content === 'content'): ?> tb_editor_enable<?php endif; ?>"<?php if ($iseditable === true): ?> data-type="<?php echo $themify->display_content ?>" contenteditable="false"<?php endif; ?>>
@@ -2336,6 +2341,17 @@ if ( ! function_exists( 'themify_search_filter_apply_query' ) ) {
 				$rel = 'OR';
 			}
 			$operator = $rel === 'AND' ? 'AND' : 'IN';
+			$term_ops = array();
+			if ( ! empty( $src['tf_sf_tax_op'] ) && is_array( $src['tf_sf_tax_op'] ) ) {
+				foreach ( $src['tf_sf_tax_op'] as $op_tax => $op_val ) {
+					$op_tax = sanitize_key( wp_unslash( $op_tax ) );
+					$op_val = strtoupper( sanitize_text_field( wp_unslash( $op_val ) ) );
+					if ( $op_tax === '' || ( $op_val !== 'AND' && $op_val !== 'OR' ) ) {
+						continue;
+					}
+					$term_ops[ $op_tax ] = $op_val === 'AND' ? 'AND' : 'IN';
+				}
+			}
 
 			$sf_tax = array();
 			foreach ( $src['tf_sf_tax'] as $tax => $terms ) {
@@ -2347,11 +2363,12 @@ if ( ! function_exists( 'themify_search_filter_apply_query' ) ) {
 				if ( empty( $term_ids ) ) {
 					continue;
 				}
+				$clause_operator = isset( $term_ops[ $tax ] ) ? $term_ops[ $tax ] : $operator;
 				$sf_tax[] = array(
 					'taxonomy' => $tax,
 					'field' => 'term_id',
 					'terms' => $term_ids,
-					'operator' => $operator,
+					'operator' => $clause_operator,
 				);
 			}
 			if ( ! empty( $sf_tax ) ) {

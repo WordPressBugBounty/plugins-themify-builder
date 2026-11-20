@@ -115,7 +115,7 @@ self::sticky_element_props($container_props, $fields_args);
     <ul class="tab-nav tf_clearfix tf_scrollbar">
         <?php foreach ($fields_args['tab_content_tab'] as $k => $tab): ?>
         <li <?php echo 0 === $k ? 'class="current" aria-expanded="true"' : 'aria-expanded="false"'; ?>>
-            <a href="#tab-<?php echo $element_id , '-' , $k; ?>"<?php if ( $timer_bar ) : ?> class="tf_rel"<?php endif; ?>>
+            <a href="<?php echo esc_attr( '#tab-' . $element_id . '-' . $k ); ?>"<?php if ( $timer_bar ) : ?> class="tf_rel"<?php endif; ?>>
                 <?php if (isset($tab['icon_tab'])) : ?><em><?php echo themify_get_icon($tab['icon_tab']); ?></em><?php endif; ?>
                 <?php
                 if(isset($tab['title_tab']) && $fields_args['style_tab']!=='icon-only'){
@@ -131,7 +131,7 @@ self::sticky_element_props($container_props, $fields_args);
         <?php endforeach; ?>
     </ul>
     <?php foreach ($fields_args['tab_content_tab'] as $k => $tab): ?>
-        <div data-id="tab-<?php echo $element_id , '-' , $k; ?>" class="tab-content tf_clear<?php echo $animated; ?>" <?php echo $k === 0 ? 'aria-hidden="false"' : 'aria-hidden="true"' ?>>
+        <div data-id="<?php echo esc_attr( 'tab-' . $element_id . '-' . $k ); ?>" class="tab-content tf_clear<?php echo $animated; ?>" <?php echo $k === 0 ? 'aria-hidden="false"' : 'aria-hidden="true"' ?>>
             <?php 
             if (isset($tab['text_tab']) && $tab['text_tab']!=='') {?>
                 <div class="tb_text_wrap">

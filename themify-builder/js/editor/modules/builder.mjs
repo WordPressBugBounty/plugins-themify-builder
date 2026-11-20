@@ -296,7 +296,7 @@
                 const id = this.id,
                     data = this.toJSON(true),
                     customCss=this.customCss || '',
-                    customJs=this.customJs || '';
+                    customJs=themifyBuilder.allow_custom_js ? (this.customJs || '') : '';
                 let res,
                     localImages=allImages.get('local');
                     localImages=localImages.size>0?JSON.stringify(Array.from(localImages)):'';
@@ -363,6 +363,9 @@
                 const savedCss=await api.Utils.saveCss(data, customCss, id);
                 res.css_file=savedCss.css_file;
                 api.Spinner.showLoader('done');
+                if (!themifyBuilder.allow_custom_js && this.customJs && this.customJs.trim()) {
+                    TF_Notification.showHide('warning', i18n.customJsOmitted, 5000);
+                }
                 Themify.trigger('themify_builder_save_data', res);
                 this.isSaved=true;
                 return res;

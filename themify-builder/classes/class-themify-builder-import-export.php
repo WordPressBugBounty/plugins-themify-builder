@@ -381,7 +381,7 @@ final class Themify_Builder_Import_Export {
                     if (!empty($custom_css)) {
                         $response['custom_css'] = $custom_css;
                     }
-                    if (!empty($custom_js)) {
+                    if (!empty($custom_js) && themify_builder_can_edit_custom_js( (int) $_POST['bid'] )) {
                         $response['custom_js'] = $custom_js;
                     }
                     if ( ! empty( $result ) && class_exists( 'TF_SV_Framework', false ) ) {

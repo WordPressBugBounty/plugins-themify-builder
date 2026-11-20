@@ -688,7 +688,19 @@ function themify_get_image_size(?string $url,bool $isLocal=false,int $color=0){/
 
 function themify_get_image_color(string $dir,int $w,int $h,int $rows=4):array{//@todo move to class
     $colors=[];
-    if($w<=2560 || $h<=2560){
+    // Both sides must fit. One short side used to let a very wide image through and GD/Imagick allocated hundreds of MB.
+    if($w<1 || $h<1 || $w>2560 || $h>2560){
+        return $colors;
+    }
+    $limit=function_exists('wp_convert_hr_to_bytes')?wp_convert_hr_to_bytes((string)ini_get('memory_limit')):0;
+    if($limit>0 && memory_get_usage(true)+($w*$h*8)>(int)($limit*0.6)){
+        return $colors;
+    }
+    $bytes=@filesize($dir);
+    if($bytes===false || $bytes>12*1024*1024){
+        return $colors;
+    }
+    if($w<=2560 && $h<=2560){
         $isImagIck=null;
         if(class_exists('Imagick',false)){
             try {

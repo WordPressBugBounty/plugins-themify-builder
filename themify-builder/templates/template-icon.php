@@ -113,9 +113,10 @@ self::sticky_element_props( $container_props, $fields_args );
 				<a href="<?php echo esc_url( $content['link'] ); ?>"<?php echo $link_target, $lightbox_data, $link_lightbox_class; ?>>
 				<?php endif; ?>
 				<?php
+				$icon_color_bg = '';
 				if ( $content['icon_color_bg'] !== '' ) {
-					if ( $content['icon_color_bg'] === 'default' ) {
-						$content['icon_color_bg'] = $content['icon_color_bg'] === 'default' ? '' : ' ' . $content['icon_color_bg'];
+					if ( $content['icon_color_bg'] !== 'default' ) {
+						$icon_color_bg = sanitize_html_class( $content['icon_color_bg'] );
 					}
 					if ( $content['icon'] !== '' || $content['image'] !== '' ) {
 						/* backward compatibility with old options */
@@ -125,10 +126,10 @@ self::sticky_element_props( $container_props, $fields_args );
 				$icon = $content['icon_type'] !== 'image' ? ( $content['icon_type'] !== 'l' ? ( $content['icon'] !== '' ? themify_get_icon( $content['icon'] ) : '' ) : themify_get_lottie( $content, 'parent' ) ) : $content['image'];
 				?>
 				<?php if ( $icon !== '' && 'image' !== $content['icon_type'] ) : ?>
-					<em class="tf_box<?php echo $content['icon_color_bg']; ?>"
+					<em class="tf_box<?php echo $icon_color_bg !== '' ? ' ' . esc_attr( $icon_color_bg ) : ''; ?>"
 												<?php
 												if ( ! empty( $styles ) ) {
-													echo ' style="' . implode( ';', $styles ) . '"';}
+													echo ' style="' . esc_attr( implode( ';', $styles ) ) . '"';}
 												?>
 					><?php echo $icon; ?></em>
 				<?php elseif ( $icon !== '' && 'image' === $content['icon_type'] ) : ?>

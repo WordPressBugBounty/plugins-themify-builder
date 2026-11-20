@@ -23,7 +23,7 @@ if (!empty($settings['img_content_slider'])):
         $isAlt=false;
         $attr = '';
         if (isset($content['img_link_params'])) {
-            $attr = $content['img_link_params'] === 'lightbox' ? ' data-rel="' . $args['module_ID'] . '" class="themify_lightbox"' : ($content['img_link_params'] === 'newtab' ? ' target="_blank" rel="noopener"' : '');
+            $attr = $content['img_link_params'] === 'lightbox' ? ' data-rel="' . esc_attr( $args['module_ID'] ) . '" class="themify_lightbox"' : ($content['img_link_params'] === 'newtab' ? ' target="_blank" rel="noopener"' : '');
         }
     ?>
          <?php if ( $index % $settings['items_per_slide'] === 0 ) : ?><div class="tf_swiper-slide"<?php if($index>=$limit):?> style="content-visibility:hidden"<?php endif;?>><?php endif; ?>

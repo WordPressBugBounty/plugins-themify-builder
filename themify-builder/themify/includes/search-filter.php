@@ -191,8 +191,15 @@ $panel_class = $is_m_sticky ? 'tf_sf_sticky_panel' : ( $is_m_collapse ? 'tf_sf_c
 			if ( $hierarchy ) {
 				$item_class .= ' tf_sf_hierarchy';
 			}
+			$term_rel_attr = '';
+			if ( ! empty( $val['term_relation'] ) && is_string( $val['term_relation'] ) ) {
+				$term_rel = strtoupper( $val['term_relation'] );
+				if ( $term_rel === 'AND' || $term_rel === 'OR' ) {
+					$term_rel_attr = ' data-term-rel="' . esc_attr( $term_rel ) . '"';
+				}
+			}
 			?>
-			<div class="<?php echo esc_attr( $item_class ); ?>" data-type="terms" data-tax="<?php echo esc_attr( $taxonomy ); ?>" data-cols="<?php echo esc_attr( (string) $columns ); ?>">
+			<div class="<?php echo esc_attr( $item_class ); ?>" data-type="terms" data-tax="<?php echo esc_attr( $taxonomy ); ?>" data-cols="<?php echo esc_attr( (string) $columns ); ?>"<?php echo $term_rel_attr; ?>>
 				<span class="tf_sf_label" tabindex="0"><?php echo esc_html( $label ); ?></span>
 				<div class="tf_sf_dropdown">
 					<?php if ( $display_as === 'select' ) : ?>

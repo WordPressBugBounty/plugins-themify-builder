@@ -452,7 +452,13 @@
                 }
                 else {
                     let st = [],
-                    color_bg = item.icon_color_bg && item.icon_color_bg !== 'default' ?' '+item.icon_color_bg : '';
+                    color_bg = '';
+                    if (item.icon_color_bg && item.icon_color_bg !== 'default') {
+                        const clean = String(item.icon_color_bg).replace(/[^A-Za-z0-9_-]/g, '');
+                        if (clean) {
+                            color_bg = ' ' + clean;
+                        }
+                    }
                     iconItem = createElement('em','tf_box' + color_bg);
                     if (item.bg) {
                         st.push('background:' + api.Helper.toRGBA(item.bg));

@@ -294,13 +294,17 @@ class Themify_Builder_Component_Row{
             if (!empty($row['column_h'])) {
                 $cl[] = 'col_auto_height';
             }
-            if (!empty($row['gutter']) && $row['gutter'] !== 'gutter-default') {
+            if (!empty($row['gutter']) && in_array($row['gutter'], array('gutter-narrow', 'gutter-none'), true)) {
                 $cl[] = $row['gutter'];
             }
             if (isset($row['desktop_dir']) && $row['desktop_dir'] === 'rtl') {
                 $cl[] = 'direction_rtl';
             }
-            $cl[] = !empty($row['column_alignment']) ? $row['column_alignment'] : ($isFullpage === true ? 'col_align_middle' : 'col_align_top');
+            $align = !empty($row['column_alignment']) ? $row['column_alignment'] : '';
+            if (!in_array($align, array('col_align_top', 'col_align_middle', 'col_align_bottom'), true)) {
+                $align = $isFullpage === true ? 'col_align_middle' : 'col_align_top';
+            }
+            $cl[] = $align;
         }
 
         $cl[] = 'tb_col_count_' . count($row['cols']);
@@ -333,10 +337,23 @@ class Themify_Builder_Component_Row{
                     $size = 'large';
                 }
             }
-            $bgmode = !empty($row_or_col['styling']['background_slider_mode']) ? $row_or_col['styling']['background_slider_mode'] : 'fullcover';
-            $slider_speed = !empty($row_or_col['styling']['background_slider_speed']) ? $row_or_col['styling']['background_slider_speed'] : '2000';
+            $bgmode = !empty($row_or_col['styling']['background_slider_mode']) && is_string($row_or_col['styling']['background_slider_mode']) ? $row_or_col['styling']['background_slider_mode'] : 'fullcover';
+            if (!in_array($bgmode, array('fullcover', 'best-fit', 'kenburns-effect'), true)) {
+                $bgmode = 'fullcover';
+            }
+            $raw_speed = isset($row_or_col['styling']['background_slider_speed']) ? $row_or_col['styling']['background_slider_speed'] : '';
+            if (is_int($raw_speed) && $raw_speed > 0) {
+                $slider_speed = $raw_speed;
+            } elseif (is_string($raw_speed) && ctype_digit($raw_speed) && (int) $raw_speed > 0) {
+                $slider_speed = (int) $raw_speed;
+            } else {
+                $slider_speed = 2000;
+            }
+            if (!is_string($type) || !in_array($type, array('row', 'column', 'subrow', 'sub_column'), true)) {
+                $type = 'row';
+            }
             ?>
-            <span class="tf_hide <?php echo $type; ?>-slider tb_slider tf_abs" data-bgmode="<?php echo $bgmode; ?>" data-sliderspeed="<?php echo $slider_speed ?>">
+            <span class="tf_hide <?php echo esc_attr($type); ?>-slider tb_slider tf_abs" data-bgmode="<?php echo esc_attr($bgmode); ?>" data-sliderspeed="<?php echo esc_attr($slider_speed); ?>">
                 <span class="tf_abs row-slider-slides tf_w tf_hidden tf_clearfix">
             <?php
             foreach ($images as $i => $img) {
@@ -347,7 +364,7 @@ class Themify_Builder_Component_Row{
                 $alt = get_post_meta($img->ID, '_wp_attachment_image_alt', TRUE);
                 ?>
                     <span data-bg="<?php echo esc_url(themify_https_esc($img_data[0])); ?>"<?php if (!empty($alt)): ?> data-bg-alt="<?php esc_attr_e($alt); ?>"<?php endif; ?>>
-                        <a href="javascript:;" rel="nofollow" class="row-slider-dot" data-index="<?php echo $i; ?>"><span class="screen-reader-text">&bull;</span></a>
+                        <a href="javascript:;" rel="nofollow" class="row-slider-dot" data-index="<?php echo (int) $i; ?>"><span class="screen-reader-text"><?php echo (int) ($i + 1); ?></span></a>
                     </span>
                 <?php
             }
@@ -503,7 +520,7 @@ class Themify_Builder_Component_Row{
                 self::background_styling($row, 'row', $builder_id);
             }
             ?>
-            <div class="row_inner<?php if (Themify_Builder::$frontedit_active === false): ?> <?php echo $row_content_classes ?><?php endif; ?> tf_box tf_rel">
+            <div class="row_inner<?php if (Themify_Builder::$frontedit_active === false): ?> <?php echo esc_attr($row_content_classes); ?><?php endif; ?> tf_box tf_rel">
                 <?php
                 unset($row_content_classes);
                 if ($count > 0) {

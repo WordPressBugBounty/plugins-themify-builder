@@ -142,8 +142,9 @@ abstract class Builder_Optin_Service {
             }
         }
 
-        $provider_id = isset($module['provider']) ? sanitize_key($module['provider']) : '';
-        $provider = $provider_id !== '' ? self::get_providers($provider_id, true) : null;
+        /* Saved data omits the default provider. Match template-optin.php. */
+        $provider_id = !empty($module['provider']) ? sanitize_key($module['provider']) : 'mailchimp';
+        $provider = self::get_providers($provider_id, true);
         if (!$provider) {
             wp_send_json_error(array('error' => __('Unknown provider.', 'themify')));
         }
@@ -252,7 +253,14 @@ abstract class Builder_Optin_Service {
             $key = static::get_api_key();
         }
         if (empty($key)) {
-            return sprintf(__('%s API Key is missing.', 'themify'), static::get_label());
+            $settings_url = function_exists('themify_is_themify_theme') && themify_is_themify_theme()
+                ? admin_url('admin.php?page=themify#setting-integration_api-optin')
+                : admin_url('admin.php?page=themify-builder&tab=integration');
+            return sprintf(
+                __('%1$s API Key is missing. <a href="%2$s" target="_blank">Enter API key.</a>', 'themify'),
+                esc_html(static::get_label()),
+                esc_url($settings_url)
+            );
         }
         $id = static::get_id();
         $cache_key = 'tb_optin_' . $id . '_' . $key;

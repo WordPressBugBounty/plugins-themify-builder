@@ -505,8 +505,10 @@ $container_props['class'] = implode(' ', $container_props['class']);
                                         remove_filter('the_content_more_link', '__return_empty_string', 99);
                                     } else {
                                         $moreText = themify_builder_get('setting-default_more_text');
-                                        if (!$moreText) {
+                                        if (!is_string($moreText) || $moreText === '') {
                                             $moreText = __('More &rarr;', 'themify');
+                                        } else {
+                                            $moreText = themify_translate_more_text($moreText);
                                         }
                                         the_content($moreText);
                                     }
@@ -569,7 +571,7 @@ $container_props['class'] = implode(' ', $container_props['class']);
                     }
                     $url = is_single() ? add_query_arg(array('tf-page' => ($args['paged'] + 1)), get_permalink(get_queried_object_id())) : next_posts($the_query->max_num_pages, false);
                     $load_more_text = $fields_args['load_more_text'] !== '' ? $fields_args['load_more_text'] : __('Load More', 'themify');
-                    echo '<p class="tf_load_more tf_textc tf_clear"><a data-id="', $element_id, '" href="', esc_url( $url ), '" data-page="', esc_attr($args['paged']), '" class="load-more-button">', esc_html( $load_more_text ), '</a></p>';
+                    echo '<p class="tf_load_more tf_textc tf_clear"><a data-id="', esc_attr( $element_id ), '" href="', esc_url( $url ), '" data-page="', esc_attr($args['paged']), '" class="load-more-button">', esc_html( $load_more_text ), '</a></p>';
                 }
                 ?>
         <?php else: ?>

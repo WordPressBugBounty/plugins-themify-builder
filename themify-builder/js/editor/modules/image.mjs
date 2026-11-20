@@ -371,6 +371,8 @@
                 //Image Gradient
                 this.clearImageGradient('background_image', 'background_color', 'background_repeat', 'background_position', bp, settings);
                 this.clearImageGradient('b_i_h', 'bg_c_h', 'b_r_h', 'b_p_h', bp, settings);
+                this.clearImageGradient('c_b_i', 'c_b_c', 'c_b_r', 'c_b_p', bp, settings);
+                this.clearImageGradient('c_b_i_h', 'c_b_c_h', 'c_b_r_h', 'c_b_p_h', bp, settings);
                 //Font color
                 this.clearFontColor('font_color_type', 'font_color', 'font_gradient_color', bp, settings);
                 this.clearFontColor('f_c_t_h', 'f_c_h', 'f_g_c_h', bp, settings);

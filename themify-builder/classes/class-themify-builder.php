@@ -487,7 +487,7 @@ if (!class_exists('Themify_Builder',false)) :
                 return;
             }
             $js = get_post_meta($post_id, 'tbp_custom_js', true);
-            if (!empty($js)) {
+            if (is_string($js) && $js !== '' && themify_builder_custom_js_is_trusted($post_id)) {
                 self::$custom_js[$post_id] = $js;
             }
         }

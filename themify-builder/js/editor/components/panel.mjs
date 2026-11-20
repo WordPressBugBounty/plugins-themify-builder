@@ -1053,7 +1053,7 @@
                     api.isDocked=false;
                 }
                 else if(!api.isDocked){
-                    api.isDocked = 'right';
+                    api.isDocked = 'left';
                     this.set(api.isDocked);
                 }
             }

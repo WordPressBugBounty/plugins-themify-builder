@@ -37,6 +37,31 @@ class Themify_Builder_WPML_Integration {
 		add_action( 'themify_builder_save_data', [ __CLASS__, 'register_wpml_builder_strings_after_sync' ], 30, 1 );
 		add_action( 'themify_builder_save_data', [ __CLASS__, 'mark_wpml_translations_needing_update_on_save' ], 35, 1 );
 		add_action( 'wpml_pb_translations_auto_updated', [ __CLASS__, 'sync_styling_after_wpml_auto_update' ], 20, 1 );
+		add_filter( 'wpml_tm_translation_job_data', [ __CLASS__, 'strip_builder_static_from_translation_job' ], 10, 1 );
+	}
+
+	/**
+	 * A classic page whose body is only the Builder static copy is already covered by the Builder package.
+	 */
+	public static function strip_builder_static_from_translation_job( $package ) {
+		if ( ! is_array( $package ) || empty( $package['contents']['body'] ) || ! is_array( $package['contents']['body'] ) ) {
+			return $package;
+		}
+		$body = $package['contents']['body'];
+		if ( empty( $body['data'] ) || ! is_string( $body['data'] ) ) {
+			return $package;
+		}
+		$encoded = isset( $body['format'] ) && $body['format'] === 'base64';
+		$content = $encoded ? base64_decode( $body['data'], true ) : $body['data'];
+		if ( ! is_string( $content ) || strpos( $content, '<!--themify_builder_static-->' ) === false ) {
+			return $package;
+		}
+		$remainder = preg_replace( '/<!--themify_builder_static-->.*?<!--\/themify_builder_static-->/s', '', $content );
+		if ( ! is_string( $remainder ) || trim( $remainder ) !== '' ) {
+			return $package;
+		}
+		$package['contents']['body']['translate'] = 0;
+		return $package;
 	}
 
 	/* register Builder package */

@@ -629,6 +629,9 @@
             }
         },
         async addCustomJS(e) {
+            if (!themifyBuilder.allow_custom_js) {
+                return;
+            }
             try{
                 await api.LightBox.save();
                 const options = {

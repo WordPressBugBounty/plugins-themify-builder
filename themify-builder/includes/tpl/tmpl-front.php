@@ -39,7 +39,9 @@
             </li>
             <li class="divider"></li>
             <li class="css"><button type="button" class="tb_tooltip custom_css btn"><span><?php _e('Custom CSS', 'themify'); ?></span><?php _e('CSS', 'themify'); ?></button></li>
+            <?php if ( themify_builder_can_edit_custom_js( isset( $post_id ) ? $post_id : 0 ) ) : ?>
             <li class="js"><button type="button" class="tb_tooltip custom_js btn"><span><?php _e('Custom Javascript', 'themify'); ?></span><?php _e('JS', 'themify'); ?></button></li>
+            <?php endif; ?>
         </ul>
         <div class="save_wrap flex">
             <ul class="menu flex">

@@ -13,12 +13,21 @@ defined('ABSPATH') || exit;
 $settings = $args['settings'];
 $margins = '';
 $element_id = $args['module_ID'] . '_thumbs';
-if ($settings['left_margin_slider'] !== '') {
-    $margins .= 'margin-left:' . $settings['left_margin_slider'] . 'px;';
-}
-
-if ($settings['right_margin_slider'] !== '') {
-    $margins .= 'margin-right:' . $settings['right_margin_slider'] . 'px';
+foreach (array('left_margin_slider' => 'margin-left:', 'right_margin_slider' => 'margin-right:') as $margin_key => $margin_prop) {
+    if (!isset($settings[$margin_key]) || $settings[$margin_key] === '') {
+        continue;
+    }
+    $raw_margin = $settings[$margin_key];
+    if (is_int($raw_margin) || is_float($raw_margin)) {
+        $raw_margin = (string) $raw_margin;
+    }
+    if (!is_string($raw_margin) || !preg_match('/^[+-]?(?:\d+\.?\d*|\.\d+)$/', $raw_margin)) {
+        continue;
+    }
+    $margins .= $margin_prop . $raw_margin . 'px';
+    if ($margin_key === 'left_margin_slider') {
+        $margins .= ';';
+    }
 }
 $image_attr = array(
     'is_slider'=>true,
@@ -43,7 +52,7 @@ foreach ($arr as $mode) :
     <?php if ($hasNav === 1): ?>
         <div class="themify_builder_slider_vertical tf_rel">
         <?php endif; ?>
-        <div class="tf_swiper-container tf_carousel themify_builder_slider<?php if ($is_slider === false): ?> <?php echo $element_id ?> tf_swiper-thumbs<?php endif; ?> tf_rel tf_overflow"
+        <div class="tf_swiper-container tf_carousel themify_builder_slider<?php if ($is_slider === false): ?> <?php echo esc_attr( $element_id ); ?> tf_swiper-thumbs<?php endif; ?> tf_rel tf_overflow"
              <?php if (Themify_Builder::$frontedit_active === false): ?> data-lazy="1"<?php endif; ?>
                 data-pager="<?php echo ($is_slider === false ||$showThumbs===false) && $settings['show_nav_slider'] === 'yes' ? 1 : 0 ?>"
                 data-speed="<?php echo esc_attr( $settings['speed_opt_slider'] ); ?>"
@@ -57,7 +66,7 @@ foreach ($arr as $mode) :
                     <?php endif; ?>
                     data-css_url="<?php echo THEMIFY_BUILDER_CSS_MODULES ?>sliders/carousel,<?php echo THEMIFY_BUILDER_CSS_MODULES ?>sliders/<?php echo $args['mod_name'] ?>"
                     <?php if ($settings['auto_scroll_opt_slider'] !== 'off'): ?>
-                    data-auto="<?php echo $settings['auto_scroll_opt_slider'] ?>"
+                    data-auto="<?php echo esc_attr( $settings['auto_scroll_opt_slider'] ); ?>"
                     <?php if($settings['play_pause_control'] === 'yes'):?>
                         data-controller="1"
                     <?php endif;?>
@@ -66,9 +75,9 @@ foreach ($arr as $mode) :
                 <?php endif;?>
                 <?php if($showThumbs===true):?>
                     <?php if($is_slider===true): ?>
-                        data-thumbs="<?php echo $element_id ?>"
+                        data-thumbs="<?php echo esc_attr( $element_id ); ?>"
                     <?php else:?>
-                        data-thumbs-id="<?php echo $element_id ?>"
+                        data-thumbs-id="<?php echo esc_attr( $element_id ); ?>"
                     <?php endif ?>
                 <?php endif;?>
              <?php if($is_slider === false ||$showThumbs===false):?>
@@ -83,7 +92,7 @@ foreach ($arr as $mode) :
                 <?php $limit=$is_slider===true?$slideLimit:$thumbLimit?>
                 <?php foreach ($settings['gallery_images'] as $i=>$image) : ?>
                     <div class="tf_swiper-slide" style="<?php if($i>=$limit):?>display:none<?php endif;?>">
-                        <div class="slide-inner-wrap"<?php $margins !== '' && printf(' style="%s"', $margins) ?>>
+                        <div class="slide-inner-wrap"<?php $margins !== '' && printf( ' style="%s"', esc_attr( $margins ) ); ?>>
                             <div class="tf_lazy slide-image gallery-icon">
                             <?php
                                 $image_attr['alt'] = get_post_meta($image->ID, '_wp_attachment_image_alt', true);

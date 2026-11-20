@@ -102,7 +102,7 @@ self::sticky_element_props($container_props, $fields_args);
             $link_attr[]='title="'.esc_attr($fields_args['title']).'"';
         }
     }
-    $link_attr[]='class="'.implode(' ', $link_css_clsss).'"';
+    $link_attr[]='class="' . esc_attr(implode(' ', $link_css_clsss)) . '"';
     ?>
     <<?php echo $tag.' ',implode(' ', $link_attr) ?>>
 

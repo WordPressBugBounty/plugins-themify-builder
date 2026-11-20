@@ -269,6 +269,9 @@ class Themify_Builder_Plugin_Compat_WooCommerce {
             'cart_hash' => WC()->cart->get_cart_hash(),
             'notices_html' => $notices_html,
         );
+        if ( 'yes' === get_option( 'woocommerce_cart_redirect_after_add' ) ) {
+            $data['redirect'] = wc_get_cart_url();
+        }
 
         wp_send_json( $data );
     }

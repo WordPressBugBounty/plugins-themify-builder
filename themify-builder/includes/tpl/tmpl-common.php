@@ -142,7 +142,9 @@ $isGsPost=Themify_Global_Styles::$isGlobalEditPage===true?' gs_post':'';
                 <li><button type="button" class="tb_tooltip duplicate btn"><?php echo $duplicate?><span><?php _e('Duplicate this page', 'themify'); ?></span></button></li>
                 <li class="divider"></li>
                 <li><button type="button" class="tb_tooltip custom_css btn<?php echo trim($cus_css) !== '' ? ' active' : ''; ?>"><span><?php _e('Custom CSS', 'themify'); ?></span><?php _e('CSS', 'themify'); ?></button></li>
+                <?php if ( themify_builder_can_edit_custom_js( $post_id ) ) : ?>
                 <li><button type="button" class="tb_tooltip custom_js btn<?php echo trim($cus_js) !== '' ? ' active' : ''; ?>"><span><?php _e('Custom Javascript', 'themify'); ?></span><?php _e('JS', 'themify'); ?></button></li>
+                <?php endif; ?>
                 <li class="divider"></li>
                 <li class="mode">
                     <a href="javascript:;" class="tb_tooltip btn" tabindex="-1"><?php echo themify_get_icon('panel', 'ti') ?><span><?php _e('Interface Options', 'themify'); ?></span></a>

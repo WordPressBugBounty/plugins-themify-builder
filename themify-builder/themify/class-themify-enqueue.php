@@ -1439,8 +1439,6 @@ class Themify_Enqueue_Assets {
                 'bing_map_key' =>wp_strip_all_tags( themify_builder_get('setting-bing_map_key', 'builder_settings_bing_map_key') ?: '' ),
                 'azure_key' => wp_strip_all_tags( themify_builder_get('setting-azure_map_key', 'builder_settings_azure_map_key') ?: '' ),
                 'osm_map_key' => wp_strip_all_tags( Themify_Builder_Model::getOsmMapKey() ?: '' ),
-                'osm_tile_url' => Themify_Builder_Model::getOsmTileUrl(),
-                'osm_tile_attribution' => apply_filters( 'themify_builder_osm_tile_attribution', '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>' ),
                 'menu_tooltips' => [],
                 'plugin_url'=>rtrim(plugins_url(),'/'),
                 'content_url'=>content_url(),

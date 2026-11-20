@@ -4315,6 +4315,30 @@ window.ThemifyConstructor = {
                         self.values = vals[key].val;
                     }
                 }
+                if (type === 'terms' && !el.dataset.new) {
+                    const fieldVal = orig !== null ? self.values : null,
+                        missingRel = fieldVal === null || fieldVal.term_relation === undefined || fieldVal.term_relation === '';
+                    if (missingRel) {
+                        let relOpt = null;
+                        for (let oi = 0; oi < options.length; ++oi) {
+                            if (options[oi] && options[oi].id === 'term_relation') {
+                                relOpt = oi;
+                                break;
+                            }
+                        }
+                        if (relOpt !== null) {
+                            const moduleVals = orig || self.values,
+                                relInput = api.LightBox.el?.querySelector('#search_filter_tax_relation');
+                            let rel = moduleVals && moduleVals.search_filter_tax_relation;
+                            if (relInput && (relInput.value === 'AND' || relInput.value === 'OR')) {
+                                rel = relInput.value;
+                            }
+                            rel = rel === 'AND' ? 'AND' : 'OR';
+                            options = options.slice();
+                            options[relOpt] = Object.assign({}, options[relOpt], {default: rel});
+                        }
+                    }
+                }
                 wrap.appendChild(self.create(options));
                 el.appendChild(wrap);
                 self.callbacks();
@@ -5143,9 +5167,7 @@ window.ThemifyConstructor = {
                 const w = 40,
                         h = 40,
                         img = new Image(w, h),
-                        placeholder = new Image(w, h);
-                placeholder.decoding = 'async';
-                placeholder.src = 'https://placehold.co/' + w + 'x' + h + '.png';
+                        placeholder = createElement('', 'tb_image_placeholder');
                 img.src = url;
                 img.decoding = 'async';
                 img.decode()
@@ -13007,6 +13029,17 @@ window.ThemifyConstructor = {
                                 checkbox: 'chbox',
                                 select: 'select',
                                 radio: 'radio'
+                            }
+                        },
+                        {
+                            id: 'term_relation',
+                            type: 'select',
+                            label: 'sf_termrel',
+                            help: 'sf_termrelh',
+                            default: 'OR',
+                            options: {
+                                OR: 'OR',
+                                AND: 'AND'
                             }
                         }
                     ];

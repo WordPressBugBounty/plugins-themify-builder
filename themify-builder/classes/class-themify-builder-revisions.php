@@ -187,7 +187,7 @@ final class Themify_Builder_Revisions {
             wp_send_json(array(
                 'builder_data' => ThemifyBuilder_Data_Manager::get_data($rev_id),
                 'custom_css' => get_post_meta($rev_id, 'tbp_custom_css', true),
-                'custom_js' => get_post_meta($rev_id, 'tbp_custom_js', true)
+                'custom_js' => themify_builder_can_edit_custom_js( $revision->post_parent ) ? get_post_meta($rev_id, 'tbp_custom_js', true) : ''
             ));
         } 
         wp_send_json_error(esc_html__('Revision post is not found or invalid ID', 'themify'));
@@ -232,12 +232,16 @@ final class Themify_Builder_Revisions {
                     if (empty($builder_data)) {
                         $builder_data = array();
                     }
-                    ThemifyBuilder_Data_Manager::save_data($builder_data, $rev_id, $action);
+                    ThemifyBuilder_Data_Manager::save_data($builder_data, $rev_id, $action, null, null, array( 'preserve_button_scripts' => true ));
                     if ( ! empty( $custom_css ) ) {
                         update_metadata( 'post', $rev_id, 'tbp_custom_css', $custom_css);
                     }
-                    if ( ! empty( $custom_js ) ) {
-                        update_metadata( 'post', $rev_id, 'tbp_custom_js', $custom_js);
+                    if ( ! empty( $custom_js ) && themify_builder_can_edit_custom_js( $post_id ) ) {
+                        $custom_js = themify_sanitize_builder_custom_js( $custom_js );
+                        if ( $custom_js !== '' ) {
+                            update_metadata( 'post', $rev_id, 'tbp_custom_js', $custom_js );
+                            update_metadata( 'post', $rev_id, '_tbp_custom_js_trusted', '1' );
+                        }
                     }
                     return $rev_id;
                 }

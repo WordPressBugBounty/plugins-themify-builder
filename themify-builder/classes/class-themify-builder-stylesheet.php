@@ -1480,22 +1480,67 @@ final class Themify_Builder_Stylesheet {
     }
 
     /**
-     * Get RGBA color format from hex color
+     * Whether $color is only a CSS color (hex, rgb/rgba, transparent, or var()).
+     */
+    private static function is_color_value(string $color, int $depth = 0):bool {
+        if ($depth > 3 || $color === '') {
+            return false;
+        }
+        if (strcasecmp($color, 'transparent') === 0) {
+            return true;
+        }
+        if (preg_match('/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/', $color)) {
+            return true;
+        }
+        if (preg_match('/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0|1|0?\.\d+|1\.0+))?\s*\)$/i', $color, $m)) {
+            for ($i = 1; $i <= 3; $i++) {
+                if ((int) $m[$i] > 255) {
+                    return false;
+                }
+            }
+            return !isset($m[4]) || $m[4] === '' || (float) $m[4] <= 1;
+        }
+        if (preg_match('/^var\(\s*--[a-zA-Z0-9_-]+\s*(?:,\s*(.+))?\s*\)$/s', $color, $m)) {
+            if (!isset($m[1]) || trim($m[1]) === '') {
+                return true;
+            }
+            $fallback = trim($m[1]);
+            return self::is_color_value($fallback, $depth + 1) || preg_match('/^[a-zA-Z]+$/', $fallback) === 1;
+        }
+        return false;
+    }
+
+    /**
+     * Get RGBA color format from hex color.
+     * Returns an empty string when $color is not a hex, rgb()/rgba(), transparent, or var() value.
      *
      * @return string
      */
     public static function get_rgba_color(string $color):string {
-        if (strpos($color, 'rgba') !== false || strpos($color, 'var(--') === 0) {
+        $color = trim($color);
+        if ($color === '') {
+            return '';
+        }
+        if (self::is_color_value($color)) {
             return $color;
         }
-        if (strpos($color, '--') === 0) {
+        if (preg_match('/^--[a-zA-Z0-9_-]+$/', $color)) {
             return 'var(' . $color . ')';
         }
-        $color = explode('_', $color);
-        $opacity = isset($color[1]) && $color[1] !== '' ? $color[1] : '1';
-        if ($opacity >= 0 && $opacity !== '1' && $opacity !== '1.00' && $opacity !== '0.99') {
-            return 'rgba(' . self::hex2rgb($color[0]) . ', ' . $opacity . ')';
+        $parts = explode('_', $color, 2);
+        if (!preg_match('/^#?([0-9a-fA-F]{3,8})$/', $parts[0], $hex) || !in_array(strlen($hex[1]), array(3, 4, 6, 8), true)) {
+            return '';
         }
-        return $color[0] !== '' ? ('#' . str_replace('#', '', $color[0])) : '';
+        $opacity = isset($parts[1]) && $parts[1] !== '' ? $parts[1] : '1';
+        if (!preg_match('/^(?:0|1|0?\.\d+|1\.0+)$/', $opacity) || (float) $opacity > 1) {
+            return '';
+        }
+        if ($opacity !== '1' && $opacity !== '1.00' && $opacity !== '0.99') {
+            if (strlen($hex[1]) !== 3 && strlen($hex[1]) !== 6) {
+                return '';
+            }
+            return 'rgba(' . self::hex2rgb($hex[1]) . ', ' . $opacity . ')';
+        }
+        return '#' . $hex[1];
     }
 }

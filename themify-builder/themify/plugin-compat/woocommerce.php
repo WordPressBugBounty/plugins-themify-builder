@@ -37,7 +37,7 @@ class Themify_Compat_woocommerce {
 			}
 		}
 		add_filter( 'body_class', array( __CLASS__, 'single_product_body_class' ) );
-		add_action( 'woocommerce_before_shop_loop_item', 'themify_post_edit_link' );
+		add_action( 'woocommerce_before_shop_loop_item', 'themify_post_edit_link', 9 );
 	}
 
 	/**

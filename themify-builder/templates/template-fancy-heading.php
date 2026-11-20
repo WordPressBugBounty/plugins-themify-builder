@@ -82,7 +82,7 @@ $fields_args['heading_tag'] = themify_whitelist_tag( $fields_args['heading_tag']
             <?php if ($hide_divider===false) : ?><span class="tb_fancy_heading_border tf_rel"></span><?php endif; ?>
             <span class="tb_fancy_heading_icon">
                 <?php if ($fields_args['icon_type'] !== 'image_icon') : ?>
-                    <em <?php if ('' !== $fields_args['icon_c'] && $fields_args['icon_type']==='icon'){ echo ' style="color:' . Themify_Builder_Stylesheet::get_rgba_color($fields_args['icon_c']) . '"';}?>><?php echo $icon; ?></em>
+                    <em <?php if ('' !== $fields_args['icon_c'] && $fields_args['icon_type']==='icon'){ echo ' style="color:' . esc_attr(Themify_Builder_Stylesheet::get_rgba_color($fields_args['icon_c'])) . '"';}?>><?php echo $icon; ?></em>
                 <?php else: ?>
                     <img src="<?php echo esc_url($icon) ?>" alt="<?php echo esc_attr($fields_args['heading']); ?>">
                 <?php endif; ?>

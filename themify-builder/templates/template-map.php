@@ -42,6 +42,9 @@ $fields_args = $args['mod_settings']+ array(
 if ($fields_args['address_map']!=='') {
     $fields_args['address_map'] = preg_replace('/\s+/', ' ', trim($fields_args['address_map']));
 }
+if ( ! is_string( $fields_args['map_provider'] ) || ! in_array( $fields_args['map_provider'], array( 'google', 'bing', 'azure', 'openstreetmap' ), true ) ) {
+    $fields_args['map_provider'] = 'google';
+}
 if($fields_args['w_map']>100 || (isset($fields_args['unit_w']) && !isset($args['mod_settings']['w_map_unit']) && $fields_args['unit_w']==-1)){
     $fields_args['w_map_unit'] ='px';
 }
@@ -105,21 +108,30 @@ self::sticky_element_props($container_props, $fields_args);
     
     if ( $fields_args['map_provider'] === 'google' && $fields_args['map_display_type'] === 'static'): ?>
         <?php
-        $attr = 'key='.Themify_Builder_Model::getMapKey();
+        $map_query = array(
+            'key' => (string) Themify_Builder_Model::getMapKey(),
+        );
         if ($fields_args['address_map'] !== '' || $fields_args['latlong_map'] !== '') {
-            $attr .= '&center=';
-            $attr.=$fields_args['address_map']!==''?$fields_args['address_map']:$fields_args['latlong_map'];
+            $map_query['center'] = rawurlencode( $fields_args['address_map'] !== '' ? $fields_args['address_map'] : $fields_args['latlong_map'] );
         }
-        $attr .= '&zoom=' . $fields_args['zoom_map'];
-        $attr .= '&maptype=' . strtolower($fields_args['type_map']);
-        $attr .= '&size=' . preg_replace('/[^0-9]/', '', $fields_args['w_map_static']) . 'x' . preg_replace('/[^0-9]/', '', $fields_args['h_map']);
-        echo '<img style="'.esc_attr($style).'" src="https://maps.googleapis.com/maps/api/staticmap?'.$attr.'">';
+        $map_query['zoom'] = $fields_args['zoom_map'];
+        $map_query['maptype'] = strtolower( (string) $fields_args['type_map'] );
+        $map_query['size'] = preg_replace('/[^0-9]/', '', (string) $fields_args['w_map_static']) . 'x' . preg_replace('/[^0-9]/', '', (string) $fields_args['h_map']);
+        $map_src = add_query_arg( $map_query, 'https://maps.googleapis.com/maps/api/staticmap' );
+        echo '<img style="'.esc_attr($style).'" src="' . esc_url( $map_src ) . '">';
 
     elseif ($fields_args['address_map'] !== '' || $fields_args['latlong_map'] !== ''):
 
         $style .= 'width:' . themify_sanitize_css_size( $fields_args['w_map'], themify_sanitize_css_unit( $fields_args['w_map_unit'], '%' ) ) . ';';
         $style .= 'height:' . themify_sanitize_css_size( $fields_args['h_map'], themify_sanitize_css_unit( $fields_args['h_map_unit'] ) ) . ';';
         static $mapConnect=false;
+        $map_class = 'themify_map';
+        if ( Themify_Builder::$frontedit_active === false ) {
+            $map_class = 'tf_lazy ' . $map_class;
+        }
+        if ( $fields_args['map_provider'] !== 'google' ) {
+            $map_class .= ' themify_' . $fields_args['map_provider'] . '_map';
+        }
         ?>
         <?php if($mapConnect===false && $fields_args['map_provider'] === 'google'):?>
             <?php $mapConnect=true;?>
@@ -141,7 +153,7 @@ self::sticky_element_props($container_props, $fields_args);
             data-tile-url="<?php echo esc_attr( $osm_tile_url ); ?>"
             data-tile-attribution="<?php echo esc_attr( $osm_tile_attribution ); ?>"
             <?php endif; ?>
-            class="<?php if(Themify_Builder::$frontedit_active===false):?>tf_lazy <?php endif;?>themify_map<?php echo $fields_args['map_provider'] !== 'google'?' themify_' . $fields_args['map_provider'] . '_map':''?>"
+            class="<?php echo esc_attr( $map_class ); ?>"
             style="<?php echo esc_attr( themify_sanitize_inline_css( $style ) ); ?>"
             data-info-window="<?php  esc_attr_e($info_window_map); ?>"
             data-reverse-geocoding="<?php echo empty($fields_args['address_map']) && !empty($fields_args['latlong_map']) ?>">
