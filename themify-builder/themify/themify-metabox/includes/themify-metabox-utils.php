@@ -144,7 +144,10 @@ function themify_verify_assignments( $assignments ) {
  */
 function themify_array_to_input( $array, $prefix = '' ) {
     $output = '';
-    if (count( array_filter( array_keys( $array ), 'is_string' ) ) ) {
+    if ( ! is_array( $array ) ) {
+        return $output;
+    }
+    if ( count( array_filter( array_keys( $array ), 'is_string' ) ) ) {
         foreach ( $array as $key => $value ) {
             if ( empty( $prefix ) ) {
                 $name = $key;
@@ -154,15 +157,15 @@ function themify_array_to_input( $array, $prefix = '' ) {
             if ( is_array( $value ) ) {
                 $output .= themify_array_to_input( $value, $name );
             } else {
-                $output .= '<input type="hidden" value="' . $value .'" name="' . $name .'">';
+                $output .= '<input type="hidden" value="' . esc_attr( $value ) . '" name="' . esc_attr( $name ) . '">';
             }
         }
     } else {
-        foreach ($array as $item) {
-            if ( is_array($item) ) {
+        foreach ( $array as $item ) {
+            if ( is_array( $item ) ) {
                 $output .= themify_array_to_input( $item, $prefix . '[]' );
             } else {
-                $output .= '<input type="hidden" name="' . $prefix . '[]" value="' . $item .'">';
+                $output .= '<input type="hidden" name="' . esc_attr( $prefix . '[]' ) . '" value="' . esc_attr( $item ) . '">';
             }
         }
     }

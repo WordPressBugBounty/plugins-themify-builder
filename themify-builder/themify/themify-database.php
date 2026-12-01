@@ -131,19 +131,28 @@ function themify_wpml_admin_text_map():array {
     if(!has_filter('wpml_unfiltered_admin_string')){
         return array();
     }
-    $map=array();
+    $built=array();
     $names=get_option('_icl_admin_option_names',array());
     if(is_array($names) && !empty($names['themify_data']) && is_array($names['themify_data'])){
         foreach($names['themify_data'] as $key=>$value){
             if(is_string($key) && $key!=='' && !is_array($value)){
-                $map[$key]=true;
+                $built[$key]=true;
             }
         }
     }
+    // An empty map can be filled later in the same request, after WPML parses wpml-config.xml.
+    if($built===array()){
+        return $built;
+    }
+    $map=$built;
     return $map;
 }
 
 function themify_is_wpml_admin_text(string $key):bool {
+    // WPML expands setting-hooks-*-code only at config scan time. New hooks still need to translate.
+    if(preg_match('/^setting-hooks-.+-code$/',$key) && has_filter('wpml_translate_single_string')){
+        return true;
+    }
     $map=themify_wpml_admin_text_map();
     if(isset($map[$key])){
         return true;
@@ -152,7 +161,8 @@ function themify_is_wpml_admin_text(string $key):bool {
         if(strpos($pattern,'*')===false){
             continue;
         }
-        $regex='#^'.str_replace('\\*','.*',preg_quote($pattern,'#')).'$#';
+        // Same matcher WPML uses: one or more characters, not an empty gap.
+        $regex='#^'.str_replace('\\*','.+',preg_quote($pattern,'#')).'$#';
         if(preg_match($regex,$key)){
             return true;
         }
@@ -191,6 +201,10 @@ function themify_restore_wpml_admin_text_sources(array $data,bool &$defer_cache=
     }
     $map=themify_wpml_admin_text_map();
     if($map===array()){
+        // The option filter can already be translating while the key list is still empty.
+        if(has_filter('option_themify_data')){
+            $defer_cache=true;
+        }
         return $data;
     }
     foreach($source as $key=>$value){
@@ -206,21 +220,16 @@ function themify_restore_wpml_admin_text_sources(array $data,bool &$defer_cache=
  * Unregistered settings, admin screens, and legacy Themify-domain strings are unchanged.
  */
 function themify_translate_admin_setting(string $key,string $value,bool $skip_legacy=true):string {
-    if($value==='' || is_admin() || ($skip_legacy && themify_wpml_legacy_string($key)) || !themify_is_wpml_admin_text($key) || !has_filter('wpml_translate_single_string')){
+    if($value==='' || (is_admin() && !(function_exists('wp_doing_ajax') && wp_doing_ajax())) || ($skip_legacy && themify_wpml_legacy_string($key)) || !themify_is_wpml_admin_text($key) || !has_filter('wpml_translate_single_string')){
         return $value;
     }
     $lang=has_filter('wpml_current_language') ? apply_filters('wpml_current_language',null) : null;
     $lang=is_string($lang) ? $lang : '';
-    static $cache=array();
-    if($lang!=='' && isset($cache[$lang][$key]) && $cache[$lang][$key]['src']===$value){
-        return $cache[$lang][$key]['out'];
-    }
+    // Translation updates and hook registration can happen in the same request.
+    // Do not keep a second static result cache that outlives WPML's own filters.
     $translated=apply_filters('wpml_translate_single_string',$value,'admin_texts_themify_data','[themify_data]'.$key);
     if(!is_string($translated)){
         $translated=$value;
-    }
-    if($lang!==''){
-        $cache[$lang][$key]=array('src'=>$value,'out'=>$translated);
     }
     return $translated;
 }
@@ -230,7 +239,7 @@ function themify_translate_admin_setting(string $key,string $value,bool $skip_le
  * icl_t() receives the stored source, not an admin-text translation.
  */
 function themify_translate_more_text(string $source):string {
-    if($source==='' || is_admin()){
+    if($source==='' || (is_admin() && !(function_exists('wp_doing_ajax') && wp_doing_ajax()))){
         return $source;
     }
     if(function_exists('icl_t')){

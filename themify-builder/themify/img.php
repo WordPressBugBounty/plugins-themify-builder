@@ -34,7 +34,7 @@ if ( ! function_exists( 'themify_do_img' ) ) {
             }
             unset($post);
         } else {
-            if(strpos($image,'data:image/' )!==false ){
+            if(strpos($image,'data:image/' )===0 ){
                 return array(
                     'url' =>$image,
                     'width' => $width,

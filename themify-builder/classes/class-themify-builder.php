@@ -1153,6 +1153,9 @@ if (!class_exists('Themify_Builder',false)) :
         }
 
 		public static function wpml_load_page_builders_integration() {
+			if ( ! defined( 'ICL_SITEPRESS_VERSION' ) || class_exists( 'Themify_Builder_WPML_Integration', false ) ) {
+				return;
+			}
 			include( THEMIFY_BUILDER_INCLUDES_DIR . '/plugin-compat/wpml-translation.php' );
 			Themify_Builder_WPML_Integration::init();
 		}

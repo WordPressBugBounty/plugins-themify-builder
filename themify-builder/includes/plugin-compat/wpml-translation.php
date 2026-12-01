@@ -28,6 +28,16 @@ class Themify_Builder_WPML_Integration {
 	/* Source post ID during layout sync (for new-module copy vs strip filter). */
 	private static $layout_sync_source_post_id = 0;
 
+	/* Last successfully synchronized source sibling orders; no translated text is stored. */
+	private static $previous_source_orders = array();
+	const WPML_STRUCTURE_META_KEY = '_themify_builder_wpml_source_orders_v1';
+	/* Hash-only snapshots: never store original or translated text in sync metadata. */
+	const WPML_REPEATER_META_KEY = '_themify_builder_wpml_repeater_snapshot_v1';
+	private static $previous_source_repeaters = array();
+	private static $previous_target_repeaters = array();
+	private static $current_target_post_id = 0;
+	private static $sync_was_ambiguous = false;
+
     static function init() {
 		add_filter( 'wpml_page_builder_support_required', [ __CLASS__, 'wpml_page_builder_support_required' ] );
 		add_action( 'wpml_page_builder_register_strings', [ __CLASS__, 'wpml_page_builder_register_strings' ], 10, 2 );
@@ -124,6 +134,9 @@ class Themify_Builder_WPML_Integration {
 		self::$preserve_translation_content = false;
 		self::$layout_sync_source_post_id = 0;
 
+		if ( $data_to_save === $target_data ) {
+			return;
+		}
 		ThemifyBuilder_Data_Manager::save_data(
 			$data_to_save,
 			(int) $translated_post_id,
@@ -281,6 +294,9 @@ class Themify_Builder_WPML_Integration {
 	 * @param array<string, object> $translations
 	 */
 	private static function clear_wpml_empty_package_string_translations( int $source_post_id, array $translations, string $default_lang ): void {
+		if ( ! defined( 'WPML_ST_VERSION' ) || ! apply_filters( 'themify_builder_wpml_prune_blank_string_translations', false, $source_post_id ) ) {
+			return;
+		}
 		global $wpdb;
 
 		$strings = $wpdb->get_results(
@@ -358,7 +374,8 @@ class Themify_Builder_WPML_Integration {
 	 * Title must match WPML_PB_API_Hooks_Strategy::get_package_key() (WPML 4.9+).
 	 */
 	private static function get_wpml_package_default_title( int $post_id ): string {
-		return 'Page Builder Page ' . $post_id;
+		// WPML_PB_API_Hooks_Strategy::get_package_key() in WPML 5.4.
+		return 'Page Builder Page ' . $post_id . ': Themify Builder';
 	}
 
 	private static function get_wpml_package_data( int $post_id, WP_Post $post ): array {
@@ -376,9 +393,7 @@ class Themify_Builder_WPML_Integration {
 		$package['kind']      = 'Themify Builder';
 		$package['name']      = (string) ( $package['name'] ?? $post_id );
 		$package['post_id']   = $post_id;
-		if ( empty( $package['title'] ) ) {
-			$package['title'] = self::get_wpml_package_default_title( $post_id );
-		}
+		$package['title']     = self::get_wpml_package_default_title( $post_id );
 		$package['edit_link'] = get_edit_post_link( $post_id, 'raw' ) ?: '';
 		if ( empty( $package['view_link'] ) ) {
 			$package['view_link'] = get_permalink( $post_id ) ?: '';
@@ -427,6 +442,12 @@ class Themify_Builder_WPML_Integration {
 		if ( empty( $builder_data ) || ! is_array( $builder_data ) ) {
 			return;
 		}
+		$stored_orders = get_post_meta( $post_id, self::WPML_STRUCTURE_META_KEY, true );
+		self::$previous_source_orders = is_array( $stored_orders ) ? $stored_orders : array();
+		$stored_repeaters = get_post_meta( $post_id, self::WPML_REPEATER_META_KEY, true );
+		self::$previous_source_repeaters = is_array( $stored_repeaters ) ? $stored_repeaters : array();
+		$all_targets_processed = true;
+		self::$sync_was_ambiguous = false;
 		$merge_text = apply_filters( 'themify_builder_wpml_merge_styling_preserving_text', true, $post_id );
 		self::$syncing_to_translations        = true;
 		self::$layout_sync_source_post_id     = $post_id;
@@ -439,11 +460,17 @@ class Themify_Builder_WPML_Integration {
 				continue;
 			}
 			if ( ! current_user_can( 'edit_post', $target_id ) ) {
+				$all_targets_processed = false;
 				continue;
 			}
-			self::$preserve_translation_content = self::should_preserve_translation_content( $post_id, $target_id, $t );
+			// An existing translation may have been edited directly. Never rewrite
+			// its content even if WPML still labels it a duplicate.
+			self::$preserve_translation_content = true;
+			self::$current_target_post_id = $target_id;
+			$stored_target_repeaters = get_post_meta( $target_id, self::WPML_REPEATER_META_KEY, true );
+			self::$previous_target_repeaters = is_array( $stored_target_repeaters ) ? $stored_target_repeaters : array();
+			$target_data = ThemifyBuilder_Data_Manager::get_data( $target_id );
 			if ( $merge_text ) {
-				$target_data = ThemifyBuilder_Data_Manager::get_data( $target_id );
 				if ( empty( $target_data ) || ! is_array( $target_data ) ) {
 					$data_to_save = self::copy_new_builder_rows( $builder_data );
 				} else {
@@ -451,6 +478,16 @@ class Themify_Builder_WPML_Integration {
 				}
 			} else {
 				$data_to_save = self::copy_new_builder_rows( $builder_data );
+			}
+			// Never rewrite an existing translated page or invalidate its CSS for a no-op.
+			if ( isset( $target_data ) && is_array( $target_data ) && $data_to_save === $target_data ) {
+				if ( ! $stored_target_repeaters ) {
+					update_post_meta( $target_id, self::WPML_REPEATER_META_KEY, self::snapshot_wpml_repeaters( $target_data ) );
+				}
+				self::$preserve_translation_content = false;
+				self::$current_target_post_id = 0;
+				self::$previous_target_repeaters = array();
+				continue;
 			}
 			// Silent save: avoid save_post/meta hooks that make WPML treat empty layout sync as translated strings.
 			ThemifyBuilder_Data_Manager::save_data(
@@ -464,7 +501,21 @@ class Themify_Builder_WPML_Integration {
 				Themify_Builder_Stylesheet::remove_css_files( $target_id );
 			}
 			self::$preserve_translation_content = false;
+			self::$current_target_post_id = 0;
+			self::$previous_target_repeaters = array();
+			update_post_meta( $target_id, self::WPML_REPEATER_META_KEY, self::snapshot_wpml_repeaters( $data_to_save ) );
 		}
+		// Record structural history only after all translations could be processed.
+		// Older sites have no history: preserve their ambiguous components on first save.
+		if ( $all_targets_processed && ! self::$sync_was_ambiguous ) {
+			update_post_meta( $post_id, self::WPML_STRUCTURE_META_KEY, self::snapshot_wpml_sibling_orders( $builder_data ) );
+			update_post_meta( $post_id, self::WPML_REPEATER_META_KEY, self::snapshot_wpml_repeaters( $builder_data ) );
+		}
+		self::$previous_source_orders = array();
+		self::$previous_source_repeaters = array();
+		self::$previous_target_repeaters = array();
+		self::$current_target_post_id = 0;
+		self::$sync_was_ambiguous = false;
 		self::clear_wpml_empty_package_string_translations( $post_id, $translations, $default );
 		self::$syncing_to_translations    = false;
 		self::$layout_sync_source_post_id = 0;
@@ -513,13 +564,245 @@ class Themify_Builder_WPML_Integration {
 
 	/* Walk source rows; merge styling/text by element_id, or by index when WPML regenerated IDs. */
 	private static function merge_source_into_translation_builder_data( array $source, array $target ): array {
-		$tgt_map = self::index_builder_components_by_element_id( $target );
-		$out     = [];
-		foreach ( $source as $index => $src_row ) {
-			$tgt_row = self::find_matching_builder_component( $src_row, $target, $index, $tgt_map );
-			$out[]   = $tgt_row !== null ? self::merge_wpml_row( $src_row, $tgt_row ) : self::copy_new_builder_row( $src_row );
-		}
+		return self::reconcile_wpml_component_collection( $source, $target, 'merge_wpml_row', 'copy_new_builder_row' );
+	}
+
+	/**
+	 * Capture sibling relationships without storing translated content or whole layouts.
+	 * A source reorder is safe to propagate only if the translation still has the
+	 * same relative order as the last successfully processed source version.
+	 */
+	/**
+	 * A repeater has no stable row IDs in older Builder content. Record hashes
+	 * of the complete rows, for each containing module, so a pure reorder can
+	 * be distinguished from edits without touching the text on a translation.
+	 */
+	private static function snapshot_wpml_repeaters( array $data ): array {
+		$out = array();
+		self::collect_wpml_repeaters( $data, $out );
 		return $out;
+	}
+
+	private static function collect_wpml_repeaters( $node, array &$out ): void {
+		if ( ! is_array( $node ) ) {
+			return;
+		}
+		if ( ! empty( $node['element_id'] ) && ! empty( $node['mod_name'] ) && ! empty( $node['mod_settings'] ) && is_array( $node['mod_settings'] ) ) {
+			$module_id = (string) $node['element_id'];
+			foreach ( $node['mod_settings'] as $key => $items ) {
+				if ( self::is_wpml_repeater_collection( $items ) ) {
+					$out[ $module_id . '::' . $key ] = self::wpml_repeater_hashes( $items );
+				}
+			}
+		}
+		foreach ( $node as $value ) {
+			if ( is_array( $value ) ) {
+				self::collect_wpml_repeaters( $value, $out );
+			}
+		}
+	}
+
+	private static function is_wpml_repeater_collection( $items ): bool {
+		return is_array( $items ) && ! empty( $items ) && array_keys( $items ) === range( 0, count( $items ) - 1 ) && is_array( reset( $items ) );
+	}
+
+	private static function wpml_repeater_hashes( array $items ): array {
+		return array_map( static function( $item ) { return hash( 'sha256', wp_json_encode( $item ) ); }, array_values( $items ) );
+	}
+
+	private static function wpml_same_repeater_hashes( array $a, array $b ): bool {
+		$a = array_count_values( $a );
+		$b = array_count_values( $b );
+		ksort( $a );
+		ksort( $b );
+		return $a === $b;
+	}
+
+	/**
+	 * Reorder only when the source rows are unchanged except for their order,
+	 * and the translated rows are exactly as saved by the last synchronization.
+	 * Any direct translation edit or duplicate source rows makes mapping unsafe.
+	 */
+	private static function reorder_legacy_wpml_repeater( array $src, array $tgt, string $module_id, string $key ): array {
+		$history_key = $module_id . '::' . $key;
+		$previous_src = self::$previous_source_repeaters[ $history_key ] ?? array();
+		$previous_tgt = self::$previous_target_repeaters[ $history_key ] ?? array();
+		if ( ! $previous_src || ! $previous_tgt || count( $src ) !== count( $tgt ) || count( $src ) !== count( $previous_src ) || count( $tgt ) !== count( $previous_tgt ) ) {
+			return $tgt;
+		}
+		$current_src = self::wpml_repeater_hashes( $src );
+		if ( count( array_unique( $previous_src ) ) !== count( $previous_src ) ||
+			self::wpml_repeater_hashes( $tgt ) !== $previous_tgt ||
+			! self::wpml_same_repeater_hashes( $current_src, $previous_src ) ) {
+			return $tgt;
+		}
+		$sorted = array();
+		foreach ( $current_src as $fingerprint ) {
+			$old_index = array_search( $fingerprint, $previous_src, true );
+			$sorted[] = $tgt[ $old_index ];
+		}
+		return $sorted;
+	}
+
+	private static function snapshot_wpml_sibling_orders( array $data ): array {
+		$orders = array();
+		self::collect_wpml_sibling_orders( $data, $orders );
+		return $orders;
+	}
+
+	private static function collect_wpml_sibling_orders( array $data, array &$orders ): void {
+		$ids = array();
+		foreach ( $data as $item ) {
+			if ( ! is_array( $item ) || empty( $item['element_id'] ) ) {
+				$ids = array();
+				break;
+			}
+			$ids[] = (string) $item['element_id'];
+		}
+		if ( $ids && count( $ids ) === count( array_unique( $ids ) ) ) {
+			foreach ( $ids as $id ) {
+				$orders[ $id ] = $ids;
+			}
+		}
+		foreach ( $data as $item ) {
+			if ( ! is_array( $item ) ) {
+				continue;
+			}
+			self::collect_wpml_sibling_orders( $item, $orders );
+		}
+	}
+
+	/**
+	 * Reconcile by stable element IDs only. Never guess by position, including
+	 * during ATE processing: two Text modules can be reordered with matching types.
+	 * Translation-only nodes and deleted source nodes remain by default. Removing
+	 * matched source deletions is opt-in because it destroys translated content.
+	 */
+	private static function reconcile_wpml_component_collection( array $source, array $target, string $merge, string $create, bool $allow_ate_index_match = false ): array {
+		if ( ! $target ) {
+			$out = array();
+			foreach ( $source as $item ) {
+				$out[] = self::$create( $item );
+			}
+			return $out;
+		}
+		$source_ids = array();
+		$target_ids = array();
+		foreach ( $source as $i => $item ) {
+			if ( is_array( $item ) && ! empty( $item['element_id'] ) ) {
+				$id = (string) $item['element_id'];
+				if ( isset( $source_ids[ $id ] ) ) {
+					self::$sync_was_ambiguous = true;
+					return $target; // Duplicate identity: do not guess.
+				}
+				$source_ids[ $id ] = $i;
+			}
+		}
+		foreach ( $target as $i => $item ) {
+			if ( is_array( $item ) && ! empty( $item['element_id'] ) ) {
+				$id = (string) $item['element_id'];
+				if ( isset( $target_ids[ $id ] ) ) {
+					self::$sync_was_ambiguous = true;
+					return $target;
+				}
+				$target_ids[ $id ] = $i;
+			}
+		}
+		$source_only = array_diff_key( $source_ids, $target_ids );
+		$target_only = array_diff_key( $target_ids, $source_ids );
+		$ambiguous  = ( $source_only && $target_only ) || ( $source_only && ! $target_ids );
+		// With a previous snapshot, a genuinely new source ID and a known
+		// translation-only ID need not block one another. Without history,
+		// keep the conservative ambiguity protection.
+		if ( $ambiguous && $source_only && $target_only && self::$previous_source_orders ) {
+			$known_parent = false;
+			foreach ( array_intersect_key( $source_ids, $target_ids ) as $id => $index ) {
+				if ( isset( self::$previous_source_orders[ $id ] ) ) {
+					$known_parent = true;
+					break;
+				}
+			}
+			if ( $known_parent ) {
+				$genuinely_new = true;
+				foreach ( array_keys( $source_only ) as $id ) {
+					if ( isset( self::$previous_source_orders[ $id ] ) ) {
+						$genuinely_new = false;
+						break;
+					}
+				}
+				$ambiguous = ! $genuinely_new;
+			}
+		}
+		if ( $ambiguous ) {
+			self::$sync_was_ambiguous = true;
+		}
+		$out = $target;
+		$used_source = array();
+		foreach ( $target as $index => $item ) {
+			if ( ! is_array( $item ) || empty( $item['element_id'] ) ) {
+				continue;
+			}
+			$id = (string) $item['element_id'];
+			if ( ! isset( $source_ids[ $id ] ) ) {
+				continue;
+			}
+			$src_index = $source_ids[ $id ];
+			if ( isset( $source[ $src_index ]['mod_name'], $item['mod_name'] ) && $source[ $src_index ]['mod_name'] !== $item['mod_name'] ) {
+				self::$sync_was_ambiguous = true;
+				return $target;
+			}
+			$used_source[ $src_index ] = true;
+			$out[ $index ] = self::$merge( $source[ $src_index ], $item );
+		}
+		foreach ( $source as $index => $item ) {
+			if ( ! $ambiguous && ! isset( $used_source[ $index ] ) ) {
+				$out[] = self::$create( $item );
+			}
+		}
+
+		// Source deletions are not enough proof that a translated-only item is
+		// disposable. Require an old source record AND explicit site opt-in.
+		if ( $target_only && apply_filters( 'themify_builder_wpml_remove_deleted_components', true, self::$layout_sync_source_post_id ) ) {
+			foreach ( $out as $index => $item ) {
+				$id = is_array( $item ) ? (string) ( $item['element_id'] ?? '' ) : '';
+				if ( $id !== '' && isset( $target_only[ $id ], self::$previous_source_orders[ $id ] ) ) {
+					unset( $out[ $index ] );
+				}
+			}
+		}
+
+		// Propagate order only if every resulting item has a stable identity,
+		// none is translation-only, and the target matches the *previous* source
+		// order. Otherwise preserve independently arranged translations.
+		if ( ! $target_only && $source_ids && count( $source_ids ) === count( $source ) && ! $ambiguous ) {
+			$previous = array();
+			foreach ( $target_ids as $id => $index ) {
+				if ( isset( self::$previous_source_orders[ $id ] ) ) {
+					$previous = self::$previous_source_orders[ $id ];
+					break;
+				}
+			}
+			if ( $previous ) {
+				$matched_current = array_values( array_intersect( array_keys( $source_ids ), array_keys( $target_ids ) ) );
+				$matched_target  = array_values( array_intersect( array_keys( $target_ids ), array_keys( $source_ids ) ) );
+				$matched_prev    = array_values( array_intersect( $previous, array_keys( $target_ids ) ) );
+				if ( $matched_target === $matched_prev && count( $matched_current ) === count( $target_ids ) ) {
+					$by_id = array();
+					foreach ( $out as $item ) {
+						if ( is_array( $item ) && ! empty( $item['element_id'] ) ) {
+							$by_id[ (string) $item['element_id'] ] = $item;
+						}
+					}
+					if ( count( $by_id ) === count( $source ) ) {
+						$out = array();
+						foreach ( $source as $item ) {
+							$out[] = $by_id[ (string) $item['element_id'] ];
+						}
+					}
+				}
+			}
+		}
+		return array_values( $out );
 	}
 
 	/**
@@ -551,65 +834,53 @@ class Themify_Builder_WPML_Integration {
 	}
 
 	private static function merge_wpml_row( array $src_row, array $tgt_row ): array {
-		$merged = $src_row;
+		$merged = array_replace( $tgt_row, $src_row );
 		if ( ! empty( $tgt_row['element_id'] ) ) {
 			$merged['element_id'] = $tgt_row['element_id'];
 		}
 		if ( isset( $src_row['styling'] ) || isset( $tgt_row['styling'] ) ) {
 			$merged['styling'] = self::merge_component_styling_for_wpml( isset( $src_row['styling'] ) && is_array( $src_row['styling'] ) ? $src_row['styling'] : [], isset( $tgt_row['styling'] ) && is_array( $tgt_row['styling'] ) ? $tgt_row['styling'] : [] );
 		}
-		if ( ! empty( $src_row['cols'] ) && is_array( $src_row['cols'] ) ) {
-			$merged['cols'] = self::merge_wpml_cols( $src_row['cols'], isset( $tgt_row['cols'] ) && is_array( $tgt_row['cols'] ) ? $tgt_row['cols'] : [] );
+		if ( isset( $src_row['cols'] ) || isset( $tgt_row['cols'] ) ) {
+			$merged['cols'] = self::merge_wpml_cols( isset( $src_row['cols'] ) && is_array( $src_row['cols'] ) ? $src_row['cols'] : [], isset( $tgt_row['cols'] ) && is_array( $tgt_row['cols'] ) ? $tgt_row['cols'] : [] );
 		}
 		return $merged;
 	}
 
 	private static function merge_wpml_cols( array $src_cols, array $tgt_cols ): array {
-		$tgt_map = self::index_builder_components_by_element_id( $tgt_cols );
-		$out     = [];
-		foreach ( $src_cols as $index => $src_col ) {
-			$tgt_col = self::find_matching_builder_component( $src_col, $tgt_cols, $index, $tgt_map );
-			$out[]   = $tgt_col !== null ? self::merge_wpml_col( $src_col, $tgt_col ) : self::copy_new_builder_col( $src_col );
-		}
-		return $out;
+		return self::reconcile_wpml_component_collection( $src_cols, $tgt_cols, 'merge_wpml_col', 'copy_new_builder_col' );
 	}
 
 	private static function merge_wpml_col( array $src_col, array $tgt_col ): array {
-		$merged = $src_col;
+		$merged = array_replace( $tgt_col, $src_col );
 		if ( ! empty( $tgt_col['element_id'] ) ) {
 			$merged['element_id'] = $tgt_col['element_id'];
 		}
 		if ( isset( $src_col['styling'] ) || isset( $tgt_col['styling'] ) ) {
 			$merged['styling'] = self::merge_component_styling_for_wpml( isset( $src_col['styling'] ) && is_array( $src_col['styling'] ) ? $src_col['styling'] : [], isset( $tgt_col['styling'] ) && is_array( $tgt_col['styling'] ) ? $tgt_col['styling'] : [] );
 		}
-		if ( ! empty( $src_col['modules'] ) && is_array( $src_col['modules'] ) ) {
-			$merged['modules'] = self::merge_wpml_modules( $src_col['modules'], isset( $tgt_col['modules'] ) && is_array( $tgt_col['modules'] ) ? $tgt_col['modules'] : [] );
+		if ( isset( $src_col['modules'] ) || isset( $tgt_col['modules'] ) ) {
+			$merged['modules'] = self::merge_wpml_modules( isset( $src_col['modules'] ) && is_array( $src_col['modules'] ) ? $src_col['modules'] : [], isset( $tgt_col['modules'] ) && is_array( $tgt_col['modules'] ) ? $tgt_col['modules'] : [] );
 		}
 		return $merged;
 	}
 
-	private static function merge_wpml_modules( array $src_mods, array $tgt_mods ): array {
-		$tgt_map = self::index_builder_components_by_element_id( $tgt_mods );
-		$out     = [];
-		foreach ( $src_mods as $index => $src_mod ) {
-			$tgt_mod = self::find_matching_builder_component( $src_mod, $tgt_mods, $index, $tgt_map );
-			$out[]   = $tgt_mod !== null ? self::merge_wpml_module( $src_mod, $tgt_mod ) : self::copy_new_builder_module( $src_mod );
-		}
-		return $out;
+	private static function merge_wpml_modules( array $src_modules, array $tgt_modules ): array {
+		return self::reconcile_wpml_component_collection( $src_modules, $tgt_modules, 'merge_wpml_module', 'copy_new_builder_module' );
 	}
 
 	private static function merge_wpml_module( array $src_mod, array $tgt_mod ): array {
 		$preserved = self::module_has_preserved_translation( $src_mod, $tgt_mod );
 
-		$merged = $src_mod;
+		$merged = array_replace( $tgt_mod, $src_mod );
 		if ( ! empty( $tgt_mod['element_id'] ) ) {
 			$merged['element_id'] = $tgt_mod['element_id'];
 		}
 		if ( isset( $src_mod['styling'] ) || isset( $tgt_mod['styling'] ) ) {
 			$merged['styling'] = self::merge_component_styling_for_wpml( isset( $src_mod['styling'] ) && is_array( $src_mod['styling'] ) ? $src_mod['styling'] : [], isset( $tgt_mod['styling'] ) && is_array( $tgt_mod['styling'] ) ? $tgt_mod['styling'] : [] );
 		}
-		if ( ! empty( $src_mod['cols'] ) && is_array( $src_mod['cols'] ) ) {
-			$merged['cols'] = self::merge_wpml_cols( $src_mod['cols'], isset( $tgt_mod['cols'] ) && is_array( $tgt_mod['cols'] ) ? $tgt_mod['cols'] : [] );
+		if ( isset( $src_mod['cols'] ) || isset( $tgt_mod['cols'] ) ) {
+			$merged['cols'] = self::merge_wpml_cols( isset( $src_mod['cols'] ) && is_array( $src_mod['cols'] ) ? $src_mod['cols'] : [], isset( $tgt_mod['cols'] ) && is_array( $tgt_mod['cols'] ) ? $tgt_mod['cols'] : [] );
 		}
 		if ( isset( $src_mod['mod_name'] ) ) {
 			$merged['mod_settings'] = $preserved
@@ -780,15 +1051,21 @@ class Themify_Builder_WPML_Integration {
 			}
 			if ( is_array( $src_value ) ) {
 				$tgt_value = isset( $tgt_ms[ $key ] ) && is_array( $tgt_ms[ $key ] ) ? $tgt_ms[ $key ] : [];
-				if ( self::is_nested_mod_setting_key( $key, $mod_name ) ) {
-					$merged[ $key ] = self::merge_nested_mod_settings_preserve_content( $src_value, $tgt_value, $key, $mod_name );
-				} elseif ( $mod_name === 'table' && $key === 'table_content' ) {
+				// Table cells are translatable content, not a layout token. Handle
+				// them before generic styling keys so a source save cannot undo ATE.
+				if ( $mod_name === 'table' && $key === 'table_content' ) {
 					$merged[ $key ] = self::merge_table_content_preserve_content( $src_value, $tgt_value, $protected );
-				} elseif ( self::mod_setting_key_has_nested_protected_fields( $key, $protected ) ) {
-					$merged[ $key ] = self::merge_repeatable_mod_settings_preserve_content( $src_value, $tgt_value, $key, $protected );
-				} else {
+				} elseif ( self::is_wpml_sync_setting_key( (string) $key ) ) {
 					$merged[ $key ] = $src_value;
+				} elseif ( self::is_nested_mod_setting_key( $key, $mod_name ) ) {
+					$merged[ $key ] = self::merge_nested_mod_settings_preserve_content( $src_value, $tgt_value, $key, $mod_name, (string) ( $src_module['element_id'] ?? '' ) );
+				} elseif ( self::mod_setting_key_has_nested_protected_fields( $key, $protected ) ) {
+					$merged[ $key ] = self::merge_repeatable_mod_settings_preserve_content( $src_value, $tgt_value, $key, $protected, (string) ( $src_module['element_id'] ?? '' ) );
+				} else {
+					$merged[ $key ] = self::merge_unclassified_setting_array( $src_value, $tgt_value );
 				}
+			} elseif ( isset( $tgt_ms[ $key ] ) && self::should_keep_unregistered_translation( (string) $key, $src_value, $tgt_ms[ $key ] ) ) {
+				continue;
 			} else {
 				$merged[ $key ] = $src_value;
 			}
@@ -845,28 +1122,117 @@ class Themify_Builder_WPML_Integration {
 	}
 
 	/**
+	 * Registered translatable fields are already kept by the caller.
+	 * Known styling and layout keys always come from the source.
+	 * Any other differing value stays on the translation.
+	 */
+	private static function should_keep_unregistered_translation( string $key, $src_value, $tgt_value ): bool {
+		if ( ! is_string( $src_value ) || ! is_string( $tgt_value ) || $src_value === $tgt_value ) {
+			return false;
+		}
+		return ! self::is_wpml_sync_setting_key( $key );
+	}
+
+	private static function is_wpml_sync_setting_key( string $key ): bool {
+		if ( $key === '' || strpos( $key, 'breakpoint_' ) === 0 || substr( $key, -5 ) === '_unit' ) {
+			return $key !== '';
+		}
+		$map  = self::wpml_setting_key_map();
+		$base = self::wpml_setting_key_base( $key );
+		if ( isset( $map['text'][ $base ] ) ) {
+			return false;
+		}
+		return isset( $map['sync'][ $base ] );
+	}
+
+	private static function wpml_setting_key_base( string $key ): string {
+		foreach ( array( '_tablet_landscape', '_mobile', '_tablet', '_desktop' ) as $suffix ) {
+			if ( substr( $key, -strlen( $suffix ) ) === $suffix ) {
+				return substr( $key, 0, -strlen( $suffix ) );
+			}
+		}
+		return $key;
+	}
+
+	/**
+	 * @return array{sync: array<string, true>, text: array<string, true>}
+	 */
+	private static function wpml_setting_key_map(): array {
+		static $map = null;
+		if ( $map === null ) {
+			$loaded = include __DIR__ . '/wpml-setting-keys.php';
+			$map    = is_array( $loaded ) ? $loaded : array( 'sync' => array(), 'text' => array() );
+		}
+		return $map;
+	}
+
+	private static function merge_unclassified_setting_array( array $src, array $tgt ): array {
+		// An array of repeater rows with no stable IDs must not be merged by
+		// numeric index, even when individual cell values look like styling.
+		if ( $tgt && $src && array_keys( $src ) === range( 0, count( $src ) - 1 ) && is_array( reset( $src ) ) ) {
+			return $tgt;
+		}
+		$out = $tgt;
+		foreach ( $src as $key => $src_value ) {
+			$key_name  = (string) $key;
+			$tgt_value = $tgt[ $key ] ?? null;
+			if ( is_array( $src_value ) ) {
+				if ( self::is_wpml_sync_setting_key( $key_name ) ) {
+					$out[ $key ] = $src_value;
+				} else {
+					$out[ $key ] = self::merge_unclassified_setting_array( $src_value, is_array( $tgt_value ) ? $tgt_value : array() );
+				}
+				continue;
+			}
+			if ( self::should_keep_unregistered_translation( $key_name, $src_value, $tgt_value ) ) {
+				continue;
+			}
+			$out[ $key ] = $src_value;
+		}
+		return $out;
+	}
+
+	/**
 	 * Preserve translated cells in repeatable Builder settings (buttons, slider, mosaic, etc.).
 	 */
-	private static function merge_repeatable_mod_settings_preserve_content( array $src_items, array $tgt_items, string $repeater_key, array $protected ): array {
-		$out = [];
-		foreach ( $src_items as $index => $src_item ) {
-			if ( ! is_array( $src_item ) ) {
-				$out[] = $src_item;
+	private static function merge_repeatable_mod_settings_preserve_content( array $src_items, array $tgt_items, string $repeater_key, array $protected, string $module_id = '' ): array {
+		if ( ! $tgt_items ) {
+			return $src_items;
+		}
+		// Legacy repeaters normally have no persistent row IDs. An index is not
+		// an identity: reordering tabs/buttons can attach a translation to the
+		// wrong row. Preserve their existing target data without guessing.
+		$source_ids = array();
+		$target_ids = array();
+		foreach ( $src_items as $item ) {
+			if ( ! is_array( $item ) || empty( $item['element_id'] ) ) {
+				return self::reorder_legacy_wpml_repeater( $src_items, $tgt_items, $module_id, $repeater_key );
+			}
+			$source_ids[] = (string) $item['element_id'];
+		}
+		foreach ( $tgt_items as $item ) {
+			if ( ! is_array( $item ) || empty( $item['element_id'] ) ) {
+				return self::reorder_legacy_wpml_repeater( $src_items, $tgt_items, $module_id, $repeater_key );
+			}
+			$target_ids[] = (string) $item['element_id'];
+		}
+		if ( count( $source_ids ) !== count( array_unique( $source_ids ) ) || count( $target_ids ) !== count( array_unique( $target_ids ) ) ) {
+			return $tgt_items;
+		}
+		// IDs are reliable, but a repeatable field's schema can be arbitrary;
+		// keep translated rows and only update explicitly classified styling.
+		$by_source = array_combine( $source_ids, array_values( $src_items ) );
+		$out = $tgt_items;
+		foreach ( $out as $index => $item ) {
+			$id = (string) $item['element_id'];
+			if ( ! isset( $by_source[ $id ] ) ) {
 				continue;
 			}
-			$tgt_item = isset( $tgt_items[ $index ] ) && is_array( $tgt_items[ $index ] ) ? $tgt_items[ $index ] : [];
-			if ( empty( $tgt_item ) ) {
-				$out[] = $src_item;
-				continue;
-			}
-			$merged_item = $tgt_item;
-			foreach ( $src_item as $sub_key => $src_sub_value ) {
-				if ( self::is_protected_repeater_sub_field( $repeater_key, $index, $sub_key, $protected ) ) {
-					continue;
+			foreach ( $by_source[ $id ] as $key => $value ) {
+				if ( self::is_wpml_sync_setting_key( (string) $key ) ) {
+					$out[ $index ][ $key ] = $value;
 				}
-				$merged_item[ $sub_key ] = $src_sub_value;
 			}
-			$out[] = $merged_item;
 		}
 		return $out;
 	}
@@ -875,27 +1241,9 @@ class Themify_Builder_WPML_Integration {
 	 * Preserve translated table cells while syncing structure/styling from the source.
 	 */
 	private static function merge_table_content_preserve_content( array $src_table, array $tgt_table, array $protected ): array {
-		$merged = $src_table;
-		foreach ( array_keys( $protected ) as $field_id ) {
-			if ( preg_match( '/^head-(\d+)$/', $field_id, $matches ) ) {
-				$i = (int) $matches[1];
-				if ( isset( $tgt_table['head'][ $i ] ) ) {
-					$merged['head'][ $i ] = $tgt_table['head'][ $i ];
-				}
-				continue;
-			}
-			if ( preg_match( '/^body-(\d+)_(\d+)$/', $field_id, $matches ) ) {
-				$r = (int) $matches[1];
-				$c = (int) $matches[2];
-				if ( isset( $tgt_table['body'][ $r ][ $c ] ) ) {
-					if ( ! isset( $merged['body'][ $r ] ) || ! is_array( $merged['body'][ $r ] ) ) {
-						$merged['body'][ $r ] = [];
-					}
-					$merged['body'][ $r ][ $c ] = $tgt_table['body'][ $r ][ $c ];
-				}
-			}
-		}
-		return $merged;
+		// Table row/column indices can change without stable cell identity. Keeping
+		// the translated table is safer than attaching text to an unrelated cell.
+		return $tgt_table ? $tgt_table : $src_table;
 	}
 
 	private static function is_nested_mod_setting_key( string $key, string $mod_name ): bool {
@@ -905,44 +1253,39 @@ class Themify_Builder_WPML_Integration {
 		return false;
 	}
 
-	private static function merge_nested_mod_settings_preserve_content( array $src_value, array $tgt_value, string $key, string $mod_name ): array {
+	private static function merge_nested_mod_settings_preserve_content( array $src_value, array $tgt_value, string $key, string $mod_name, string $module_id = '' ): array {
 		if ( in_array( $key, [ 'builder_content', 'toggle1', 'toggle2' ], true ) ) {
 			return self::merge_source_into_translation_builder_data( $src_value, $tgt_value );
 		}
 
-		$text_keys = [];
-		if ( $key === 'content_accordion' ) {
-			$text_keys = [ 'title_accordion', 'text_accordion' ];
-		} elseif ( $key === 'tab_content_tab' ) {
-			$text_keys = [ 'title_tab', 'text_tab' ];
+		if ( ! $tgt_value ) {
+			return $src_value;
 		}
-
-		$out = [];
-		foreach ( $src_value as $index => $src_item ) {
-			if ( ! is_array( $src_item ) ) {
+		$source_by_id = array();
+		foreach ( $src_value as $src_item ) {
+			if ( ! is_array( $src_item ) || empty( $src_item['element_id'] ) ) {
+				return self::reorder_legacy_wpml_repeater( $src_value, $tgt_value, $module_id, $key );
+			}
+			$source_by_id[ (string) $src_item['element_id'] ] = $src_item;
+		}
+		$out = $tgt_value;
+		foreach ( $tgt_value as $index => $tgt_item ) {
+			if ( ! is_array( $tgt_item ) || empty( $tgt_item['element_id'] ) ) {
+				return self::reorder_legacy_wpml_repeater( $src_value, $tgt_value, $module_id, $key );
+			}
+			$id = (string) $tgt_item['element_id'];
+			if ( ! isset( $source_by_id[ $id ] ) ) {
 				continue;
 			}
-			$tgt_item = isset( $tgt_value[ $index ] ) && is_array( $tgt_value[ $index ] ) ? $tgt_value[ $index ] : [];
-			if ( empty( $tgt_item ) ) {
-				$out[] = $src_item;
-				continue;
-			}
-
-			$merged_item = $tgt_item;
-			foreach ( $src_item as $sub_key => $src_sub_value ) {
-				if ( in_array( $sub_key, $text_keys, true ) ) {
-					continue;
-				}
+			foreach ( $source_by_id[ $id ] as $sub_key => $src_sub_value ) {
 				if ( $sub_key === 'builder_content' && is_array( $src_sub_value ) ) {
-					$tgt_content = isset( $tgt_item['builder_content'] ) && is_array( $tgt_item['builder_content'] ) ? $tgt_item['builder_content'] : [];
-					$merged_item['builder_content'] = self::merge_source_into_translation_builder_data( $src_sub_value, $tgt_content );
-				} else {
-					$merged_item[ $sub_key ] = $src_sub_value;
+					$target_content = isset( $tgt_item[ $sub_key ] ) && is_array( $tgt_item[ $sub_key ] ) ? $tgt_item[ $sub_key ] : array();
+					$out[ $index ][ $sub_key ] = self::merge_source_into_translation_builder_data( $src_sub_value, $target_content );
+				} elseif ( self::is_wpml_sync_setting_key( (string) $sub_key ) ) {
+					$out[ $index ][ $sub_key ] = $src_sub_value;
 				}
 			}
-			$out[] = $merged_item;
 		}
-
 		return $out;
 	}
 
@@ -1297,17 +1640,7 @@ class Themify_Builder_WPML_Integration {
 	 * Apply WPML string translations onto the translation post Builder data (keeps translation element_ids).
 	 */
 	private static function apply_wpml_translations_to_target_builder_data( array $source, array $target ): array {
-		$tgt_map = self::index_builder_components_by_element_id( $target );
-		$out     = [];
-		foreach ( $source as $index => $src_row ) {
-			$tgt_row = self::find_matching_builder_component( $src_row, $target, $index, $tgt_map );
-			if ( $tgt_row !== null ) {
-				$out[] = self::apply_wpml_translations_to_row( $src_row, $tgt_row );
-			} else {
-				$out[] = self::recursive_translate_fields( $src_row );
-			}
-		}
-		return $out;
+		return self::reconcile_wpml_component_collection( $source, $target, 'apply_wpml_translations_to_row', 'recursive_translate_fields', true );
 	}
 
 	private static function apply_wpml_translations_to_row( array $src_row, array $tgt_row ): array {
@@ -1323,17 +1656,7 @@ class Themify_Builder_WPML_Integration {
 	}
 
 	private static function apply_wpml_translations_to_cols( array $src_cols, array $tgt_cols ): array {
-		$tgt_map = self::index_builder_components_by_element_id( $tgt_cols );
-		$out     = [];
-		foreach ( $src_cols as $index => $src_col ) {
-			$tgt_col = self::find_matching_builder_component( $src_col, $tgt_cols, $index, $tgt_map );
-			if ( $tgt_col !== null ) {
-				$out[] = self::apply_wpml_translations_to_col( $src_col, $tgt_col );
-			} else {
-				$out[] = self::recursive_translate_fields( $src_col );
-			}
-		}
-		return $out;
+		return self::reconcile_wpml_component_collection( $src_cols, $tgt_cols, 'apply_wpml_translations_to_col', 'recursive_translate_fields', true );
 	}
 
 	private static function apply_wpml_translations_to_col( array $src_col, array $tgt_col ): array {
@@ -1349,17 +1672,7 @@ class Themify_Builder_WPML_Integration {
 	}
 
 	private static function apply_wpml_translations_to_modules( array $src_mods, array $tgt_mods ): array {
-		$tgt_map = self::index_builder_components_by_element_id( $tgt_mods );
-		$out     = [];
-		foreach ( $src_mods as $index => $src_mod ) {
-			$tgt_mod = self::find_matching_builder_component( $src_mod, $tgt_mods, $index, $tgt_map );
-			if ( $tgt_mod !== null ) {
-				$out[] = self::apply_wpml_translations_to_module( $src_mod, $tgt_mod );
-			} else {
-				$out[] = self::recursive_translate_fields( $src_mod );
-			}
-		}
-		return $out;
+		return self::reconcile_wpml_component_collection( $src_mods, $tgt_mods, 'apply_wpml_translations_to_module', 'recursive_translate_fields', true );
 	}
 
 	private static function apply_wpml_translations_to_module( array $src_mod, array $tgt_mod ): array {
@@ -1573,7 +1886,7 @@ class Themify_Builder_WPML_Integration {
 	}
 
 	private static function merge_repeater_panel_builder_content( array $src_items, array $tgt_items, string $content_key, array $text_keys ) : array {
-		$out = [];
+		$out = $tgt_items;
 		foreach ( $src_items as $index => $src_item ) {
 			$merged_item = $src_item;
 			$tgt_item    = isset( $tgt_items[ $index ] ) && is_array( $tgt_items[ $index ] ) ? $tgt_items[ $index ] : [];
@@ -1586,7 +1899,7 @@ class Themify_Builder_WPML_Integration {
 					$merged_item[ $text_key ] = $tgt_item[ $text_key ];
 				}
 			}
-			$out[] = $merged_item;
+			$out[ $index ] = $merged_item;
 		}
 		return $out;
 	}
@@ -1641,6 +1954,18 @@ class Themify_Builder_WPML_Integration {
 
 	public static function get_module( $name ) {
 		$m = Themify_Builder_Component_Module::load_modules( $name );
+		// WPML can deliver translations before Builder Pro registers its modules.
+		// Only resolve modules from the installed, active Pro plugin, and only for
+		// WPML calls. Do not load Pro or change normal site module availability.
+		if ( ! $m && defined( 'ICL_SITEPRESS_VERSION' ) && defined( 'TBP_DIR' )
+			&& class_exists( 'Themify_Builder_Model', false ) && is_string( $name )
+			&& preg_match( '/^[a-z0-9-]+$/D', $name ) ) {
+			$path = TBP_DIR . 'modules/module-' . $name . '.php';
+			if ( is_file( $path ) ) {
+				Themify_Builder_Model::add_module( $path );
+				$m = Themify_Builder_Component_Module::load_modules( $name, true );
+			}
+		}
 		if ( is_object( $m ) ) {
 			return get_class( $m );
 		} else if ( is_string( $m ) ) {

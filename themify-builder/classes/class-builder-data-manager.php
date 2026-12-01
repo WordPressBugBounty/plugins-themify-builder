@@ -55,10 +55,10 @@ class ThemifyBuilder_Data_Manager {
      * @param int $post_id 
      * @return array
      */
-    public static function get_data( $post_id,bool $plain_return=false ){
+    public static function get_data( $post_id,bool $plain_return=false, bool $read_only=false ){
         $raw = \get_post_meta( $post_id, self::META_KEY, true );
         if(!empty($raw)){
-            $data = self::normalize_builder_data( $post_id, $raw, $plain_return );
+            $data = self::normalize_builder_data( $post_id, $raw, $plain_return, $read_only );
         }
         else{
             $data = \get_post_meta( $post_id, self::LEGACY_META_KEY, true);
@@ -68,11 +68,15 @@ class ThemifyBuilder_Data_Manager {
                     $seen = array();
                     self::repair_duplicate_element_ids( $decoded, $seen );
                 }
-                $res=self::update_builder_meta($post_id, $decoded, true, true, false, false);
-                if ( ! empty( $res['mid'] ) && \class_exists( 'Themify_Builder_Stylesheet', false ) ) {
-                    Themify_Builder_Stylesheet::remove_css_files( (int) $post_id );
+                if ( $read_only ) {
+                    $data = $plain_return ? \wp_json_encode( $decoded ) : $decoded;
+                } else {
+                    $res=self::update_builder_meta($post_id, $decoded, false, true, false, false);
+                    if ( ! empty( $res['mid'] ) && \class_exists( 'Themify_Builder_Stylesheet', false ) ) {
+                        Themify_Builder_Stylesheet::remove_css_files( (int) $post_id );
+                    }
+                    $data=$plain_return!==true?\json_decode($res['builder_data'],true):$res['builder_data'];
                 }
-                $data=$plain_return!==true?\json_decode($res['builder_data'],true):$res['builder_data'];
             }
         }
         $data = !empty($data)?$data:($plain_return===true?'':array());
@@ -81,14 +85,13 @@ class ThemifyBuilder_Data_Manager {
     }
 
     /**
-     * Ultra v2 wp_slash()'d every string before saving, and stripslashes_deep()'d on read.
-     * It also copied element_id when rows and modules were duplicated. v8 keys CSS and the
+     * Older layouts copied element_id when rows and modules were duplicated. v8 keys CSS and the
      * builder registry by that id, so those copies collapse into one module.
      *
      * @param mixed $raw
      * @return array|string
      */
-    private static function normalize_builder_data( $post_id, $raw, bool $plain_return ) {
+    private static function normalize_builder_data( $post_id, $raw, bool $plain_return, bool $read_only = false ) {
         $is_array = \is_array( $raw );
         $decoded = $is_array ? $raw : \json_decode( (string) $raw, true );
         if ( ! \is_array( $decoded ) ) {
@@ -96,20 +99,17 @@ class ThemifyBuilder_Data_Manager {
         }
 
         $changed = false;
-        if ( self::has_legacy_slashes( $decoded ) ) {
-            $decoded = \stripslashes_deep( $decoded );
-            $changed = true;
-        }
+        // Escaped quotes in JSON values may be intentional; never unslash the entire layout.
         $seen = array();
         if ( self::repair_duplicate_element_ids( $decoded, $seen ) ) {
             $changed = true;
         }
         $is_old = $is_array || ( isset( $decoded[0] ) && ! isset( $decoded[0]['element_id'] ) );
         $saved_json = null;
-        if ( ( $changed || $is_old ) && empty( self::$repairing[ $post_id ] ) ) {
+        if ( ! $read_only && ( $changed || $is_old ) && empty( self::$repairing[ $post_id ] ) ) {
             self::$repairing[ $post_id ] = true;
-            // Keep Text-mode HTML intact. kses on a public page view would strip style attributes.
-            $res = self::update_builder_meta( (int) $post_id, $decoded, true, true, false, false );
+            // Repair metadata only; never rewrite post_content during a read.
+            $res = self::update_builder_meta( (int) $post_id, $decoded, false, true, false, false );
             unset( self::$repairing[ $post_id ] );
             if ( ! empty( $res['mid'] ) && \is_string( $res['builder_data'] ) ) {
                 if ( \class_exists( 'Themify_Builder_Stylesheet', false ) ) {
@@ -133,23 +133,6 @@ class ThemifyBuilder_Data_Manager {
             return $is_array ? $decoded : $raw;
         }
         return $decoded;
-    }
-
-    /**
-     * @param mixed $data
-     */
-    private static function has_legacy_slashes( $data ): bool {
-        if ( \is_string( $data ) ) {
-            return \str_contains( $data, '\\"' ) || \str_contains( $data, "\\'" );
-        }
-        if ( \is_array( $data ) ) {
-            foreach ( $data as $value ) {
-                if ( self::has_legacy_slashes( $value ) ) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     /**
@@ -1011,6 +994,9 @@ class ThemifyBuilder_Data_Manager {
                 /* add new lines before the static wrapper, in case there are Embeds in the post content */
                 $post_content.= "\n\n" . self::add_static_content_wrapper( $text_only );
             }
+            if ( $post_content === $post->post_content ) {
+                return true;
+            }
             return self::update_post(array('ID'=>$post_id,'post_content'=>$post_content));
         }
         return false;
@@ -1221,9 +1207,13 @@ class ThemifyBuilder_Data_Manager {
     
     private static function update_post(array $data):bool{
         ob_start();//some plugins output or calls the_content, which break the html
-        $res=wp_update_post($data,true);
-        ob_clean();
-        return !is_wp_error($res);
+        try {
+            // WordPress expects slashed array input and unslashes it before storage.
+            $res=wp_update_post(wp_slash($data),true);
+            return !is_wp_error($res);
+        } finally {
+            ob_end_clean();
+        }
     }
 
 }

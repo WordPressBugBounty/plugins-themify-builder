@@ -215,6 +215,13 @@ class Themify_Metabox {
             }
         }
 
+        if ( isset( $field['type'] ) && 'assignments' === $field['type'] ) {
+            $new_meta = $this->sanitize_assignments_meta( $new_meta );
+            if ( array() === $new_meta ) {
+                $new_meta = '';
+            }
+        }
+
         // when a default value is set for the field and it's the same as $new_meta, do not bother with saving the field
         if ($new_meta === 'default'|| ( isset( $field['default'] ) && $new_meta == $field['default'] )) {
             $new_meta = '';
@@ -237,6 +244,67 @@ class Themify_Metabox {
         if ( $new_meta !== '' && $new_meta != $old_meta ) {
             update_post_meta( $post_id, $field['name'], $new_meta );
         }
+    }
+
+    /**
+     * Assignment checkboxes are only on/off flags under known groups.
+     *
+     * @param mixed $value Raw posted value.
+     * @return array
+     */
+    private function sanitize_assignments_meta( $value ) {
+        if ( ! is_array( $value ) ) {
+            return array();
+        }
+        $groups = array(
+            'general' => 1,
+            'roles' => 1,
+            'tax' => 2,
+            'post_type' => 2,
+        );
+        $clean = array();
+        foreach ( $groups as $group => $depth ) {
+            if ( empty( $value[ $group ] ) || ! is_array( $value[ $group ] ) ) {
+                continue;
+            }
+            $sanitized = $this->sanitize_assignment_level( $value[ $group ], $depth );
+            if ( $sanitized ) {
+                $clean[ $group ] = $sanitized;
+            }
+        }
+        return $clean;
+    }
+
+    /**
+     * @param mixed $value
+     * @param int   $depth Remaining array levels. Leaves are stored as "on".
+     * @return array
+     */
+    private function sanitize_assignment_level( $value, $depth ) {
+        if ( ! is_array( $value ) || $depth < 1 ) {
+            return array();
+        }
+        $clean = array();
+        foreach ( $value as $key => $item ) {
+            $key = (string) wp_unslash( $key );
+            if ( ! preg_match( '/^[a-zA-Z0-9_\-\/\.]+$/', $key ) ) {
+                continue;
+            }
+            if ( $depth > 1 ) {
+                if ( ! is_array( $item ) ) {
+                    continue;
+                }
+                $child = $this->sanitize_assignment_level( $item, $depth - 1 );
+                if ( $child ) {
+                    $clean[ $key ] = $child;
+                }
+                continue;
+            }
+            if ( is_scalar( $item ) && '' !== (string) wp_unslash( $item ) ) {
+                $clean[ $key ] = 'on';
+            }
+        }
+        return $clean;
     }
 
     /**

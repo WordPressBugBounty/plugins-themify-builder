@@ -282,7 +282,7 @@ final class Themify_Builder_Import_Export {
         check_ajax_referer('tf_nonce', 'nonce');
         if ( ! empty( $_POST['bid'] ) && current_user_can( 'edit_post', $_POST['bid'] ) ) {
             $data = '<div class="tb_import_result">';
-            $page = ! empty( $_POST['page'] ) ? (int) $_POST['page'] : 1;
+            $page = ! empty( $_POST['page'] ) ? max( 1, absint( $_POST['page'] ) ) : 1;
             $limit = 20;
             $args = array(
                 'fields' => 'ids',
@@ -297,6 +297,8 @@ final class Themify_Builder_Import_Export {
                 'lazy_load_term_meta' => false,
                 'orderby' => 'none',
                 'order' => 'ASC',
+                // Scopes exclude_uneditable_password_posts() to this query.
+                'tb_import_list' => true,
                 'meta_query' => array(
                     array(
                         'key' => ThemifyBuilder_Data_Manager::META_KEY,
@@ -305,12 +307,22 @@ final class Themify_Builder_Import_Export {
                     )
                 )
             );
-            add_filter( 'posts_where', [ __CLASS__, 'posts_where' ] );
+            add_filter( 'posts_where', [ __CLASS__, 'posts_where' ], 10, 2 );
+            // Apply before LIMIT so found_posts and each page stay in sync.
+            add_filter( 'posts_where', [ __CLASS__, 'exclude_uneditable_password_posts' ], 10, 2 );
             $query = new WP_Query( $args );
+            // Do not leak import-specific SQL restrictions into subsequent queries.
+            remove_filter( 'posts_where', [ __CLASS__, 'posts_where' ], 10 );
+            remove_filter( 'posts_where', [ __CLASS__, 'exclude_uneditable_password_posts' ], 10 );
             if ( $query->have_posts() ) {
                 $data .= '<ul>';
                 while ( $query->have_posts() ) {
                     $query->the_post();
+                    // Backstop for per-post capability filters SQL cannot see.
+                    $source = get_post();
+                    if ( ! $source || ( '' !== $source->post_password && ! current_user_can( 'edit_post', $source->ID ) ) ) {
+                        continue;
+                    }
                     $post_type_object = get_post_type_object( get_post_type() );
                     $data .= '<li><a href="#" data-id="' . esc_attr( get_the_ID() ) . '">' . esc_html( get_the_title() ) . '<span>' . esc_html( $post_type_object->labels->singular_name ) . '</span></a></li>';
                 }
@@ -334,14 +346,73 @@ final class Themify_Builder_Import_Export {
      * Search by post title only
      * Used by builder_import_ajaxify()
      */
-    public static function posts_where(string $where ):string {
-        $s = ! empty( $_POST['s'] ) ? sanitize_text_field( $_POST['s'] ) : null;
-        if ( $s ) {
-            global $wpdb;
-            $where .= ' AND ' . $wpdb->posts . '.post_title LIKE \'%' . esc_sql( $wpdb->esc_like( $s ) ) . '%\'';
+    public static function posts_where( string $where, WP_Query $query ): string {
+        if ( ! $query->get( 'tb_import_list' ) ) {
+            return $where;
         }
-
+        $s = isset( $_POST['s'] ) && is_string( $_POST['s'] )
+            ? sanitize_text_field( wp_unslash( $_POST['s'] ) ) : '';
+        if ( $s !== '' ) {
+            global $wpdb;
+            $where .= $wpdb->prepare(
+                " AND {$wpdb->posts}.post_title LIKE %s",
+                '%' . $wpdb->esc_like( $s ) . '%'
+            );
+        }
         return $where;
+    }
+
+    /**
+     * Hide password-protected posts the current user cannot edit.
+     * Runs inside the import query so pagination counts the visible rows.
+     */
+    public static function exclude_uneditable_password_posts( string $where, WP_Query $query ): string {
+        if ( ! $query->get( 'tb_import_list' ) ) {
+            return $where;
+        }
+        global $wpdb;
+        $edit_any = array();
+        $edit_own = array();
+        foreach ( (array) $query->get( 'post_type' ) as $type ) {
+            if ( ! is_string( $type ) || $type === '' ) {
+                continue;
+            }
+            $obj = get_post_type_object( $type );
+            if ( ! $obj || empty( $obj->cap ) ) {
+                continue;
+            }
+            // Types without meta mapping grant edit_post as one primitive cap.
+            if ( empty( $obj->map_meta_cap ) ) {
+                if ( current_user_can( $obj->cap->edit_post ) ) {
+                    $edit_any[] = $type;
+                }
+                continue;
+            }
+            if ( ! current_user_can( $obj->cap->edit_published_posts ) ) {
+                continue;
+            }
+            if ( current_user_can( $obj->cap->edit_others_posts ) ) {
+                $edit_any[] = $type;
+            } else {
+                $edit_own[] = $type;
+            }
+        }
+        $allowed = "{$wpdb->posts}.post_password = ''";
+        if ( $edit_any ) {
+            $placeholders = implode( ', ', array_fill( 0, count( $edit_any ), '%s' ) );
+            $allowed .= $wpdb->prepare(
+                " OR {$wpdb->posts}.post_type IN ({$placeholders})",
+                $edit_any
+            );
+        }
+        if ( $edit_own ) {
+            $placeholders = implode( ', ', array_fill( 0, count( $edit_own ), '%s' ) );
+            $allowed .= $wpdb->prepare(
+                " OR ({$wpdb->posts}.post_type IN ({$placeholders}) AND {$wpdb->posts}.post_author = %d)",
+                array_merge( $edit_own, array( get_current_user_id() ) )
+            );
+        }
+        return $where . " AND ({$allowed})";
     }
 
     /**
@@ -355,17 +426,32 @@ final class Themify_Builder_Import_Export {
             if (!empty($imports) && is_array($imports)) {
                 $custom_css = '';
                 $custom_js = '';
+                $can_import_custom_js = themify_builder_can_edit_custom_js( (int) $_POST['bid'] );
                 $builderData = $used_gs = array();
 
+                // Only published, publicly selectable posts may be imported. The
+                // destination post permission does not authorize reading source posts.
+                $allowed_types = array_keys( Themify_Builder_Model::get_public_post_types() + [ 'page' => 0 ] );
                 foreach ($imports as $post_id) {
-                    if (!empty($post_id)) {
-                        $data = ThemifyBuilder_Data_Manager::get_data($post_id);
+                    $post_id = is_scalar( $post_id ) ? absint( $post_id ) : 0;
+                    $source = $post_id ? get_post( $post_id ) : null;
+                    if ( $source && 'publish' === $source->post_status
+                        && in_array( $source->post_type, $allowed_types, true )
+                        && current_user_can( 'read_post', $post_id )
+                        && ( '' === $source->post_password || current_user_can( 'edit_post', $post_id ) ) ) {
+                        // Import must never migrate or rewrite the source post's metadata.
+                        $data = ThemifyBuilder_Data_Manager::get_data( $post_id, false, true );
                         if (!empty($data)) {
                             $builderData[] = $data;
                             // Used GS
                             $used_gs = array_merge($used_gs, Themify_Global_Styles::used_global_styles($post_id));
                             $custom_css .= get_post_meta($post_id, 'tbp_custom_css', true);
-                            $custom_js .= get_post_meta($post_id, 'tbp_custom_js', true);
+                            // Trusted scripts on published posts are already public.
+                            // Untrusted scripts require permission to manage JS on the source too.
+                            if ( $can_import_custom_js && ( themify_builder_custom_js_is_trusted( $post_id )
+                                || themify_builder_can_edit_custom_js( $post_id ) ) ) {
+                                $custom_js .= get_post_meta($post_id, 'tbp_custom_js', true);
+                            }
                         }
                     }
                 }
@@ -381,7 +467,7 @@ final class Themify_Builder_Import_Export {
                     if (!empty($custom_css)) {
                         $response['custom_css'] = $custom_css;
                     }
-                    if (!empty($custom_js) && themify_builder_can_edit_custom_js( (int) $_POST['bid'] )) {
+                    if ( ! empty( $custom_js ) && $can_import_custom_js ) {
                         $response['custom_js'] = $custom_js;
                     }
                     if ( ! empty( $result ) && class_exists( 'TF_SV_Framework', false ) ) {

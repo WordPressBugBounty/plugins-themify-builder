@@ -286,8 +286,12 @@ function themify_get_image($args):string {
         if ($args['urlonly']) {
             $out = $img_url;
         } else {
+            // Data URI images are used by Builder placeholders; esc_url() disallows
+            // their protocol, so escape them as an HTML attribute instead.
+            // Ordinary URLs must still pass through WordPress URL escaping.
+            $safe_img_url = strpos($img_url, 'data:image/') === 0 ? esc_attr($img_url) : esc_url($img_url);
             // Build final image
-            $out = '<img src="' . $img_url . '"';
+            $out = '<img src="' . $safe_img_url . '"';
             if ($width !== '' && $width !== 0) {
                 $out .= ' width="' . $width . '"';
             }
@@ -298,10 +302,10 @@ function themify_get_image($args):string {
                 $args['class'] .= ' wp-post-image wp-image-' . $attachment_id; /* add attachment_id class to img tag */
             }
             if ($args['class'] !== '') {
-                $out .= ' class="' . trim($args['class']) . '"';
+                $out .= ' class="' . esc_attr(trim($args['class'])) . '"';
             }
             if ($args['style'] !== '') {
-                $out .= ' style="' . $args['style'] . '"';
+                $out .= ' style="' . esc_attr($args['style']) . '"';
             }
             $title = '';
             if (!empty($args['alt'])) {
@@ -359,7 +363,7 @@ function themify_get_image($args):string {
                 $out = themify_make_lazy($out, false);
             }
             if ($args['image_meta'] == true) {
-                $out .= "<meta itemprop=\"width\" content=\"{$width}\"><meta itemprop=\"height\" content=\"{$height}\"><meta itemprop=\"url\" content=\"{$img_url}\">" . $out;
+                $out .= '<meta itemprop="width" content="' . esc_attr($width) . '"><meta itemprop="height" content="' . esc_attr($height) . '"><meta itemprop="url" content="' . $safe_img_url . '">' . $out;
             }
             $out = $args['before'] . $out . $args['after'];
         }

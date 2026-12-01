@@ -2123,6 +2123,33 @@ class Themify_Builder_Component_Module {
 			}
 		}
 
+		return self::append_query_module_wpml_fields( $fields, isset( $module['mod_settings'] ) && is_array( $module['mod_settings'] ) ? $module['mod_settings'] : [] );
+	}
+
+	/**
+	 * Search & Filter labels and Load More text, shared by post, product, and portfolio modules.
+	 */
+	private static function append_query_module_wpml_fields( array $fields, array $settings ): array {
+		foreach ( array( 'search_filter_submit_text', 'search_filter_collapse_text', 'load_more_text' ) as $field_id ) {
+			if ( isset( $settings[ $field_id ] ) && is_string( $settings[ $field_id ] ) && $settings[ $field_id ] !== '' ) {
+				$fields[] = array(
+					'value' => $settings[ $field_id ],
+					'id' => $field_id,
+				);
+			}
+		}
+		if ( empty( $settings['search_filter_fields'] ) || ! is_array( $settings['search_filter_fields'] ) ) {
+			return $fields;
+		}
+		foreach ( $settings['search_filter_fields'] as $row_index => $row ) {
+			if ( ! is_array( $row ) || ! isset( $row['val']['label'] ) || ! is_string( $row['val']['label'] ) || $row['val']['label'] === '' ) {
+				continue;
+			}
+			$fields[] = array(
+				'value' => $row['val']['label'],
+				'id' => 'search_filter_fields::' . $row_index . '::val.label',
+			);
+		}
 		return $fields;
 	}
 
@@ -2135,6 +2162,21 @@ class Themify_Builder_Component_Module {
 		}
 		if ( ! is_array( $translations ) ) {
 			$translations = [];
+		}
+
+		foreach ( $translations as $translation_key => $translation_value ) {
+			if ( strpos( $translation_key, 'search_filter_fields::' ) !== 0 ) {
+				continue;
+			}
+			$parts = explode( '::', $translation_key );
+			if ( count( $parts ) !== 3 || $parts[2] !== 'val.label' ) {
+				continue;
+			}
+			$row_id = $parts[1];
+			if ( isset( $module['mod_settings']['search_filter_fields'][ $row_id ]['val'] ) && is_array( $module['mod_settings']['search_filter_fields'][ $row_id ]['val'] ) ) {
+				$module['mod_settings']['search_filter_fields'][ $row_id ]['val']['label'] = $translation_value;
+				unset( $translations[ $translation_key ] );
+			}
 		}
 
 		/* convert $translation array for repeatable fields */

@@ -2201,20 +2201,37 @@ if ( ! function_exists( 'themify_search_filter_meta_values' ) ) {
 		if ( $post_type === '' ) {
 			$post_type = 'post';
 		}
+		$lang = '';
+		if ( defined( 'ICL_SITEPRESS_VERSION' ) && apply_filters( 'wpml_is_translated_post_type', false, $post_type ) ) {
+			$current = apply_filters( 'wpml_current_language', null );
+			if ( is_string( $current ) && $current !== '' && $current !== 'all' ) {
+				$lang = $current;
+			}
+		}
 		$sql = "SELECT pm.meta_value AS value, COUNT(DISTINCT p.ID) AS cnt
 			FROM {$wpdb->postmeta} pm
-			INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
-			WHERE pm.meta_key = %s
+			INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id";
+		$params = array( $meta_key, $post_type );
+		if ( $lang !== '' ) {
+			$sql .= " INNER JOIN {$wpdb->prefix}icl_translations t
+				ON t.element_id = p.ID
+				AND t.element_type = CONCAT('post_', p.post_type)";
+			$params[] = $lang;
+		}
+		$sql .= " WHERE pm.meta_key = %s
 				AND pm.meta_value <> ''
 				AND p.post_status = 'publish'
-				AND p.post_type = %s
-			GROUP BY pm.meta_value";
+				AND p.post_type = %s";
+		if ( $lang !== '' ) {
+			$sql .= ' AND t.language_code = %s';
+		}
+		$sql .= ' GROUP BY pm.meta_value';
 		if ( $orderby === 'count' ) {
 			$sql .= ' ORDER BY cnt ' . $order . ', value ASC';
 		} else {
 			$sql .= ' ORDER BY value ' . $order;
 		}
-		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $meta_key, $post_type ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $params ) );
 		return is_array( $rows ) ? $rows : array();
 	}
 }
