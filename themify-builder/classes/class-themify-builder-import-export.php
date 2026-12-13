@@ -98,6 +98,76 @@ final class Themify_Builder_Import_Export {
         wp_die();
     }
 
+    /**
+     * Native layout export data, matching the editor exporter file format:
+     * builder_data_export.txt => {builder_data, custom_css, custom_js, used_sv}
+     * builder_gs_data_export.txt => {slug: {title, type, data}}
+     *
+     * Options: include_code (bool, default true). Custom JS is only exported
+     * when the current user may manage it for this post.
+     * full_gs (bool, default true): editor format (stored Builder data); false
+     * gives styling-only Global Styles (Builder Pro format).
+     * strict_gs (bool, default false): return WP_Error when a referenced Global
+     * Style is missing or inaccessible; otherwise it is skipped and listed in gs_missing.
+     *
+     * @return array|WP_Error {data: array, gs: array, code_excluded: string[], gs_missing?: string[]}
+     */
+    public static function export_data(int $post_id, array $options = array()) {
+        $post = get_post($post_id);
+        if (!$post || !current_user_can('edit_post', $post_id)) {
+            return new WP_Error('permission_denied', __('You are not allowed to export this layout.', 'themify'));
+        }
+        $builder = ThemifyBuilder_Data_Manager::get_data($post_id, false, true);
+        if (!is_array($builder) || (empty($builder) && empty($options['allow_empty']))) {
+            return new WP_Error('no_builder_layout', __('This post has no Builder layout.', 'themify'));
+        }
+        $data = array('builder_data' => self::prepare_builder_data($builder));
+        $include_code = !isset($options['include_code']) || $options['include_code'] !== false;
+        $excluded = array();
+        $css = get_post_meta($post_id, 'tbp_custom_css', true);
+        if (is_string($css) && trim($css) !== '') {
+            if ($include_code) {
+                $data['custom_css'] = $css;
+            } else {
+                $excluded[] = 'custom_css';
+            }
+        }
+        $js = get_post_meta($post_id, 'tbp_custom_js', true);
+        if (is_string($js) && trim($js) !== '') {
+            if ($include_code && themify_builder_can_edit_custom_js($post_id)) {
+                $data['custom_js'] = $js;
+            } else {
+                $excluded[] = 'custom_js';
+            }
+        }
+        if (class_exists('TF_SV_Framework', false)) {
+            $used_sv = TF_SV_Framework::collect_used_vars($data);
+            if (!empty($used_sv)) {
+                $data['used_sv'] = $used_sv;
+            }
+        }
+        $gs = $missing = array();
+        if (class_exists('Themify_Global_Styles', false)) {
+            $slugs = Themify_Global_Styles::referenced_slugs($builder);
+            if (!empty($slugs)) {
+                $gs = Themify_Global_Styles::export_data($slugs, !isset($options['full_gs']) || $options['full_gs'] !== false);
+                $missing = array_values(array_diff($slugs, array_keys($gs)));
+                if ($missing && !empty($options['strict_gs'])) {
+                    return new WP_Error('missing_global_style', __('A referenced Global Style is missing or inaccessible.', 'themify'), array('slugs' => $missing));
+                }
+            }
+        }
+        if ($gs && class_exists('TF_SV_Framework', false)) {
+            $used_sv = TF_SV_Framework::collect_used_vars(array($data, $gs));
+            if ($used_sv) $data['used_sv'] = $used_sv;
+        }
+        $result = array('data' => $data, 'gs' => $gs, 'code_excluded' => $excluded);
+        if ($missing) {
+            $result['gs_missing'] = $missing;
+        }
+        return $result;
+    }
+
     public static function replace_export(array $builder_data, $post_id) {//deprecated will be removed
         foreach ($builder_data as &$row) {
             if (!empty($row['styling']['background_slider'])) {
@@ -424,62 +494,80 @@ final class Themify_Builder_Import_Export {
         if ( ! empty( $_POST['data'] ) && ! empty( $_POST['bid'] ) && current_user_can( 'edit_post', $_POST['bid'] ) ) {
             $imports = json_decode(stripslashes($_POST['data']), true);
             if (!empty($imports) && is_array($imports)) {
-                $custom_css = '';
-                $custom_js = '';
-                $can_import_custom_js = themify_builder_can_edit_custom_js( (int) $_POST['bid'] );
-                $builderData = $used_gs = array();
+                $response = self::collect_post_layouts( $imports, (int) $_POST['bid'] );
+            }
+        }
+        wp_send_json($response);
+    }
 
-                // Only published, publicly selectable posts may be imported. The
-                // destination post permission does not authorize reading source posts.
-                $allowed_types = array_keys( Themify_Builder_Model::get_public_post_types() + [ 'page' => 0 ] );
-                foreach ($imports as $post_id) {
-                    $post_id = is_scalar( $post_id ) ? absint( $post_id ) : 0;
-                    $source = $post_id ? get_post( $post_id ) : null;
-                    if ( $source && 'publish' === $source->post_status
-                        && in_array( $source->post_type, $allowed_types, true )
-                        && current_user_can( 'read_post', $post_id )
-                        && ( '' === $source->post_password || current_user_can( 'edit_post', $post_id ) ) ) {
-                        // Import must never migrate or rewrite the source post's metadata.
-                        $data = ThemifyBuilder_Data_Manager::get_data( $post_id, false, true );
-                        if (!empty($data)) {
-                            $builderData[] = $data;
-                            // Used GS
-                            $used_gs = array_merge($used_gs, Themify_Global_Styles::used_global_styles($post_id));
-                            $custom_css .= get_post_meta($post_id, 'tbp_custom_css', true);
-                            // Trusted scripts on published posts are already public.
-                            // Untrusted scripts require permission to manage JS on the source too.
-                            if ( $can_import_custom_js && ( themify_builder_custom_js_is_trusted( $post_id )
-                                || themify_builder_can_edit_custom_js( $post_id ) ) ) {
-                                $custom_js .= get_post_meta($post_id, 'tbp_custom_js', true);
-                            }
-                        }
-                    }
-                }
-                if (!empty($builderData)) {
-                    $result = array();
-                    foreach ($builderData as $meta) {
-                        $result = array_merge($result, (array) $meta);
-                    }
-                    $response['builder_data'] = $result;
-                    if (!empty($used_gs)) {
-                        $response['used_gs'] = array_keys(array_flip($used_gs));
-                    }
-                    if (!empty($custom_css)) {
-                        $response['custom_css'] = $custom_css;
-                    }
-                    if ( ! empty( $custom_js ) && $can_import_custom_js ) {
-                        $response['custom_js'] = $custom_js;
-                    }
-                    if ( ! empty( $result ) && class_exists( 'TF_SV_Framework', false ) ) {
-                        $used_sv = TF_SV_Framework::collect_used_vars( $result );
-                        if ( ! empty( $used_sv ) ) {
-                            $response['used_sv'] = $used_sv;
-                        }
+    /**
+     * Native "Import From > Page/Post" source data, shared by the editor and authorized integrations.
+     * Returns {builder_data, used_gs, custom_css, custom_js, used_sv} for readable published sources.
+     */
+    public static function collect_post_layouts( array $imports, int $dest_id ): array {
+        $response = array();
+        if ( ! current_user_can( 'edit_post', $dest_id ) ) {
+            return $response;
+        }
+        $custom_css = '';
+        $custom_js = '';
+        $can_import_custom_js = themify_builder_can_edit_custom_js( $dest_id );
+        $builderData = $used_gs = $code_excluded = array();
+
+        // Only published, publicly selectable posts may be imported. The
+        // destination post permission does not authorize reading source posts.
+        $allowed_types = array_keys( Themify_Builder_Model::get_public_post_types() + [ 'page' => 0 ] );
+        foreach ($imports as $post_id) {
+            $post_id = is_scalar( $post_id ) ? absint( $post_id ) : 0;
+            $source = $post_id ? get_post( $post_id ) : null;
+            if ( $source && 'publish' === $source->post_status
+                && in_array( $source->post_type, $allowed_types, true )
+                && current_user_can( 'read_post', $post_id )
+                && ( '' === $source->post_password || current_user_can( 'edit_post', $post_id ) ) ) {
+                // Import must never migrate or rewrite the source post's metadata.
+                $data = ThemifyBuilder_Data_Manager::get_data( $post_id, false, true );
+                if (!empty($data)) {
+                    $builderData[] = $data;
+                    // Used GS
+                    $used_gs = array_merge($used_gs, Themify_Global_Styles::referenced_slugs($data));
+                    $css = get_post_meta($post_id, 'tbp_custom_css', true);
+                    if (is_string($css) && trim($css) !== '') $custom_css .= ($custom_css !== '' ? "\n" : '') . $css;
+                    // Trusted scripts on published posts are already public.
+                    // Untrusted scripts require permission to manage JS on the source too.
+                    if ( $can_import_custom_js && ( themify_builder_custom_js_is_trusted( $post_id )
+                        || themify_builder_can_edit_custom_js( $post_id ) ) ) {
+                        $js = get_post_meta($post_id, 'tbp_custom_js', true);
+                        if (is_string($js) && trim($js) !== '') $custom_js .= ($custom_js !== '' ? "\n;\n" : '') . $js;
+                    } elseif (trim((string) get_post_meta($post_id, 'tbp_custom_js', true)) !== '') {
+                        $code_excluded['custom_js'] = true;
                     }
                 }
             }
         }
-        wp_send_json($response);
+        if (!empty($builderData)) {
+            $result = array();
+            foreach ($builderData as $meta) {
+                $result = array_merge($result, (array) $meta);
+            }
+            $response['builder_data'] = $result;
+            if ($code_excluded) $response['code_excluded'] = array_keys($code_excluded);
+            if (!empty($used_gs)) {
+                $response['used_gs'] = array_values(array_unique($used_gs));
+            }
+            if (!empty($custom_css)) {
+                $response['custom_css'] = $custom_css;
+            }
+            if ( ! empty( $custom_js ) && $can_import_custom_js ) {
+                $response['custom_js'] = $custom_js;
+            }
+            if ( ! empty( $result ) && class_exists( 'TF_SV_Framework', false ) ) {
+                $used_sv = TF_SV_Framework::collect_used_vars( $result );
+                if ( ! empty( $used_sv ) ) {
+                    $response['used_sv'] = $used_sv;
+                }
+            }
+        }
+        return $response;
     }
 
 }

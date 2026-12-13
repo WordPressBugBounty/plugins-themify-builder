@@ -2,6 +2,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/themify-media-upload-auth.php';
+
 foreach( array( 'image', 'audio', 'postmeta', 'post_id_info', 'multi', 'date', 'video', 'color', 'dropdown', 'dropdownbutton', 'textbox', 'textarea', 'checkbox', 'separator', 'layout', 'radio', 'gallery_shortcode', 'query_category', 'assignments', 'repeater', 'image_radio', 'hidden' ) as $field_type ) {
     add_action( "themify_metabox/field/{$field_type}", "themify_meta_field_{$field_type}", 10, 1 );
 }
@@ -1082,6 +1084,11 @@ function themify_get_uploader( $id = '', $args = array() ){
     );
     // Extract $label, $preset, $thumbs, $filelist, $multiple, $message, $fallback, $confirm
     $args = wp_parse_args($args, $defaults);
+    $upload_nonce_action = 'themify-plupload';
+    if ( $args['action'] === 'themify_plupload' ) {
+        $upload_nonce_action = themify_media_upload_nonce_action( $upload_nonce_action, absint( $args['topost'] ), sanitize_text_field( $args['fields'] ) );
+    }
+    $legacy_nonce_action = $upload_nonce_action === 'themify-plupload' ? $id . 'themify-plupload' : $upload_nonce_action;
 
     $upload_visible = false;
 
@@ -1121,7 +1128,7 @@ function themify_get_uploader( $id = '', $args = array() ){
 
                     <input id="<?php echo esc_attr( $id ); ?>plupload-browse-button" type="button" value="<?php echo esc_attr( $args['label'] ); ?>" class="button plupload-button <?php echo esc_attr( 'plupload-' . $id . ' ' . $args['button_class'] ); ?>" />
 
-                    <span class="ajaxnonceplu" id="ajaxnonceplu<?php echo wp_create_nonce($id . 'themify-plupload'); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( 'themify-plupload' ) ); ?>"></span>
+                    <span class="ajaxnonceplu" id="ajaxnonceplu<?php echo wp_create_nonce( $legacy_nonce_action ); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( $upload_nonce_action ) ); ?>"></span>
 
                 </div>
 
@@ -1157,7 +1164,7 @@ function themify_get_uploader( $id = '', $args = array() ){
             }
             $medialib_datas = array(
                 'action' => 'themify_metabox_media_lib_browse',
-                'media_lib_nonce' => wp_create_nonce( 'media_lib_nonce' ),
+                'media_lib_nonce' => wp_create_nonce( themify_media_upload_nonce_action( 'media_lib_nonce', absint( $args['topost'] ), sanitize_text_field( $args['fields'] ) ) ),
                 'featured' => ($args['featured'] != '') ? 1 : 0,
                 'field_name' => $args['fields'],
                 'post_id' => $args['topost']
@@ -1192,10 +1199,6 @@ function themify_wp_ajax_plupload_image() {
     $imgid = isset( $_POST['imgid'] ) ? sanitize_text_field( wp_unslash( $_POST['imgid'] ) ) : '';
     $nonce = isset( $_REQUEST['_ajax_nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['_ajax_nonce'] ) ) : '';
 
-    if ( $nonce === '' || ( ! wp_verify_nonce( $nonce, 'themify-plupload' ) && ! wp_verify_nonce( $nonce, $imgid . 'themify-plupload' ) ) ) {
-        wp_send_json_error( __( 'Upload verification failed.', 'themify' ), 403 );
-    }
-
     if ( ! current_user_can( 'upload_files' ) ) {
         wp_send_json_error( __( 'You are not allowed to upload files.', 'themify' ), 403 );
     }
@@ -1207,8 +1210,9 @@ function themify_wp_ajax_plupload_image() {
 
     /** Decide whether to send this image to Media. @var String */
     $add_to_media_library = isset( $_POST['tomedia'] ) ? sanitize_text_field( wp_unslash( $_POST['tomedia'] ) ) : false;
-    /** If post ID is set, uploaded image will be attached to it. @var String */
-    $postid = isset( $_POST['topost'] ) ? (int) $_POST['topost'] : 0;
+    $postid = themify_media_upload_post_id( $_POST['topost'] ?? '' );
+    $fields = themify_media_upload_field( $_POST['fields'] ?? '' );
+    themify_media_upload_verify_nonce( $nonce, $imgid, $postid, $fields );
  
     /** Handle file upload storing file|url|type. @var Array */
     $file = wp_handle_upload( $_FILES[ $file_key ], array( 'test_form' => true, 'action' => 'themify_plupload' ) );
@@ -1244,9 +1248,8 @@ function themify_wp_ajax_plupload_image() {
         $attach_data = wp_generate_attachment_metadata( $attach_id, $file['file'] );
         wp_update_attachment_metadata( $attach_id, $attach_data );
         
-        if ( $postid && ! empty( $_POST['fields'] ) ) {
+        if ( $postid && $fields !== '' ) {
             $full = wp_get_attachment_image_src( $attach_id, 'full' );
-            $fields = sanitize_text_field( wp_unslash( $_POST['fields'] ) );
             update_post_meta( $postid, $fields, $full[0] );
             update_post_meta( $postid, '_' . $fields . '_attach_id', $attach_id );
         }
@@ -1265,18 +1268,24 @@ function themify_wp_ajax_plupload_image() {
  * @todo: remove this
  */
 function themify_metabox_media_lib_browse() {
-    if ( ! wp_verify_nonce( $_POST['media_lib_nonce'], 'media_lib_nonce' ) ) die(-1);
     if( ! current_user_can( 'upload_files' ) ) {
         die;
     }
 
     $file = array();
-    $postid = (int) $_POST['post_id'];
+    $postid = themify_media_upload_post_id( $_POST['post_id'] ?? '' );
+    $field = themify_media_upload_field( $_POST['field_name'] ?? '' );
+    $nonce = themify_media_upload_field( $_POST['media_lib_nonce'] ?? '' );
+    if ( ! wp_verify_nonce( $nonce, themify_media_upload_nonce_action( 'media_lib_nonce', $postid, $field ) ) ) {
+        die( -1 );
+    }
     $attach_id = (int) $_POST['attach_id'];
 
     $full = wp_get_attachment_image_src( $attach_id, 'full' );
-    update_post_meta($postid, sanitize_text_field( $_POST['field_name'] ), $full[0]);
-    update_post_meta($postid, '_' . sanitize_text_field( $_POST['field_name'] ) . '_attach_id', $attach_id);
+    if ( $postid && $field !== '' ) {
+        update_post_meta( $postid, $field, $full[0] );
+        update_post_meta( $postid, '_' . $field . '_attach_id', $attach_id );
+    }
 
     $thumb = wp_get_attachment_image_src( $attach_id, 'thumbnail' );
 

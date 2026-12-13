@@ -8,6 +8,56 @@
         baseUrl.pathname = baseUrl.pathname.replace('components.min.js', '');
         Themify.builder_url=baseUrl.toString().replace('js/editor/build/','');
     }
+    // The parent workspace and editor iframe share the same per-file version map.
+    const installAssetVersions = function (tf, config) {
+        if (!tf || !config?.asset_versions) {
+            return;
+        }
+        const data = {
+            asset_versions: config.asset_versions,
+            asset_version_root: config.asset_version_root,
+            asset_base_version: config.asset_base_version
+        };
+        if (tf.builderAssetVersionConfig) {
+            tf.builderAssetVersionConfig = data;
+            return;
+        }
+        tf.builderAssetVersionConfig = data;
+        const versionFor = (src, version, extension) => {
+            const data = tf.builderAssetVersionConfig;
+            if (!data || typeof src !== 'string' || version === false || (version && version !== data.asset_base_version) || /[?#]/.test(src)) {
+                return version;
+            }
+            const file = src.endsWith('.' + extension) ? src : src + '.' + extension;
+            const absolute = /^(?:https?:)?\/\//i.test(file) || file.startsWith('/');
+            try {
+                const url = new URL(absolute ? file : tf.url + (extension === 'js' ? 'js/modules/' : 'css/modules/') + file, tf.url);
+                const roots = [data.asset_version_root, tf.url];
+                for (const root of roots) {
+                    if (!root) continue;
+                    const base = new URL(root.replace(/\/$/, '') + '/', tf.url);
+                    if (url.host === base.host && url.pathname.startsWith(base.pathname)) {
+                        const key = url.pathname.slice(base.pathname.length).replace(/\/{2,}/g, '/');
+                        if (Object.prototype.hasOwnProperty.call(data.asset_versions, key)) {
+                            return data.asset_versions[key];
+                        }
+                    }
+                }
+            } catch (e) { /* Keep the original version for unknown URLs. */ }
+            return version;
+        };
+        const loadJs = tf.loadJs, loadCss = tf.loadCss;
+        tf.loadJs = function (src, test, version, async) {
+            return loadJs.call(this, src, test, versionFor(src, version, 'js'), async);
+        };
+        tf.loadCss = function (src, id, version, before, media) {
+            return loadCss.call(this, src, id, versionFor(src, version, 'css'), before, media);
+        };
+    };
+    installAssetVersions(Themify, themifyBuilder);
+    if (topWindow !== window) {
+        installAssetVersions(topWindow.Themify, themifyBuilder);
+    }
     window.tb_app = {
         breakpointsReverse: Object.keys(themify_vars.breakpoints).reverse(),
         isGSPage : bodyCl.contains('gs_post'),

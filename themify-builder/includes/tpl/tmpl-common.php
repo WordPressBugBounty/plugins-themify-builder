@@ -29,10 +29,14 @@
         'site' => array(
             'label' => __( 'Site', 'themify' ),
             'active' => true
+        ),
+        'gutenberg' => array(
+            'label' => __('Gutenberg Blocks', 'themify'),
+            'active' => Themify_Builder_Blocks::enabled()
         )
     );
 
-$usedIcons = array('link',  'angle-up', 'layers-alt', 'check', 'star', 'folder','alert','info','split-h','split-v','palette', 'align-left', 'align-center', 'align-right', 'align-justify','info-alt');
+$usedIcons = array('link',  'angle-up', 'layers-alt', 'check', 'star', 'folder','alert','info','split-h','split-v','split-v-alt','pencil-alt','palette', 'align-left', 'align-center', 'align-right', 'align-justify','info-alt');
 if($is_admin===true){
     $usedIcons[]='na';
 }
@@ -42,6 +46,11 @@ foreach ($usedIcons as $icon) {
 
 $usedIcons = null;
 $module_categories = apply_filters( 'themify_module_categories', $module_categories );
+if (isset($module_categories['gutenberg'])) {
+    $gutenberg_category = $module_categories['gutenberg'];
+    unset($module_categories['gutenberg']);
+    $module_categories['gutenberg'] = $gutenberg_category;
+}
 $breakpoints = array('desktop' => '') + themify_get_breakpoints();
 $isGsPost=Themify_Global_Styles::$isGlobalEditPage===true?' gs_post':'';
 

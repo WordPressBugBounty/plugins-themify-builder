@@ -21,6 +21,7 @@ $fields_args=$args['mod_settings']+ array(
     'nofollow_link' => '',
     'download_link' => '',
     'display' => 'buttons-horizontal',
+    'btn_d' => '',
     'content_button' => array(),
     'animation_effect' => '',
     'css_button' => ''
@@ -36,6 +37,12 @@ elseif ($fields_args['buttons_style'] === 'transparent') {
     Themify_Builder_Model::load_module_self_style($mod_name, 'transparent');
 }
 /* End of old button style args */
+
+$is_fullwidth = !empty($fields_args['fullwidth_button']);
+$is_flex = !$is_fullwidth && $fields_args['btn_d'] === 'flex';
+if ($is_flex) {
+    $fields_args['display'] = '';
+}
 
 $container_class = apply_filters('themify_builder_module_classes', array(
     'module',
@@ -54,10 +61,13 @@ if ($fields_args['buttons_shape'] !== 'normal') {
         Themify_Builder_Model::load_appearance_css($fields_args['buttons_shape']);
     }
 }
-if (!empty($fields_args['fullwidth_button'])) {
+if ($is_fullwidth) {
     $fields_args['display'] = '';
     $container_class[] = $fields_args['fullwidth_button'];
     Themify_Builder_Model::load_module_self_style($mod_name, 'fullwidth');
+} elseif ($is_flex) {
+    $container_class[] = 'buttons-flex';
+    Themify_Builder_Model::load_module_self_style($mod_name, 'flex');
 } elseif ($fields_args['display'] === 'buttons-vertical') {
     Themify_Builder_Model::load_module_self_style($mod_name, 'vertical');
 }
@@ -71,6 +81,28 @@ if (Themify_Builder::$frontedit_active === false) {
     $container_props['data-lazy'] = 1;
 }
 self::sticky_element_props($container_props,$fields_args);
+if ($is_flex) {
+    $flex_css = array();
+    $btn_jc = isset($fields_args['btn_jc']) ? $fields_args['btn_jc'] : '';
+    $btn_ai = isset($fields_args['btn_ai']) ? $fields_args['btn_ai'] : '';
+    if (in_array($btn_jc, array('start', 'center', 'end', 'space-between', 'space-around', 'space-evenly'), true)) {
+        $flex_css[] = '--tb_b_jc:' . $btn_jc;
+    }
+    if (in_array($btn_ai, array('baseline', 'start', 'center', 'end', 'stretch'), true)) {
+        $flex_css[] = '--tb_b_ai:' . $btn_ai;
+    }
+    $btn_g = isset($fields_args['btn_g']) ? trim((string) $fields_args['btn_g']) : '';
+    if ($btn_g !== '' && preg_match('/^\d*\.?\d+$/', $btn_g)) {
+        $btn_g_unit = isset($fields_args['btn_g_unit']) ? $fields_args['btn_g_unit'] : 'em';
+        if (!in_array($btn_g_unit, array('px', 'em', '%'), true)) {
+            $btn_g_unit = 'em';
+        }
+        $flex_css[] = '--tb_b_g:' . $btn_g . $btn_g_unit;
+    }
+    if ($flex_css) {
+        $container_props['style'] = (isset($container_props['style']) ? $container_props['style'] . ';' : '') . implode(';', $flex_css);
+    }
+}
 ?>
 <!-- module buttons -->
 <div <?php echo themify_get_element_attributes($container_props); ?>>

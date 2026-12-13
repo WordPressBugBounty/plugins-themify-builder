@@ -737,15 +737,41 @@ class Themify_Metabox {
 
         $type = ! empty( $_POST['type'] ) && $_POST['type'] === 'gradients' ? 'gradients' : 'colors';
         $raw = isset( $_POST['data'] ) ? wp_unslash( $_POST['data'] ) : '';
-        $new_data = self::sanitize_swatches( self::decode_swatch_value( $raw ), $type );
+        $new_data = self::import_swatches( $type, $raw );
         if ( $new_data !== array() ) {
-            $option_key = 'themify_saved_' . $type;
-            $new_data = self::load_swatches( $option_key, $type, array() ) + $new_data;
-            self::store_swatches( $option_key, $new_data );
             wp_send_json_success( $new_data );
         }
 
         wp_send_json_error();
+    }
+
+    /**
+     * Native colour/gradient swatch export data (same as the Color Manager export), shared with authorized integrations.
+     */
+    public static function export_swatches( string $type ): array {
+        $data = self::themify_localize_cm_data();
+        return $type === 'gradients' ? $data['gradients'] : $data['colors'];
+    }
+
+    /**
+     * Native colour/gradient swatch import (merged into saved swatches; existing swatches are kept).
+     *
+     * @param mixed $raw Exported JSON string or array.
+     * @return array Saved swatches, or an empty array when nothing valid was imported.
+     */
+    public static function import_swatches( string $type, $raw ): array {
+        if ( ! current_user_can( 'edit_posts' ) ) {
+            return array();
+        }
+        $type = $type === 'gradients' ? 'gradients' : 'colors';
+        $new_data = self::sanitize_swatches( self::decode_swatch_value( $raw ), $type );
+        if ( $new_data === array() ) {
+            return array();
+        }
+        $option_key = 'themify_saved_' . $type;
+        $new_data = self::load_swatches( $option_key, $type, array() ) + $new_data;
+        self::store_swatches( $option_key, $new_data );
+        return $new_data;
     }
 
     /**

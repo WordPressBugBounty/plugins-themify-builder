@@ -22,6 +22,8 @@ $fields_args = $args['mod_settings']+ array(
     'width_image' => '',
     'auto_fullwidth' => false,
     'height_image' => '',
+    'auto_fit' => '',
+    'image_position' => '',
     'title_tag' => 'h3',
     'title_image' => '',
     'link_image' => '',
@@ -58,6 +60,19 @@ if (  'yes' === $fields_args['caption_on_overlay']){
 }
 if ($fields_args['auto_fullwidth']=='1') {
     $container_class[]='auto_fullwidth';
+}
+if ($fields_args['auto_fit'] === 'yes') {
+    Themify_Builder_Model::load_module_self_style($mod_name,'auto-fit');
+    $container_class[] = 'auto_fit';
+    $img_pos = array(
+        'top center' => 'img_pos_tc',
+        'bottom center' => 'img_pos_bc',
+        'center left' => 'img_pos_cl',
+        'center right' => 'img_pos_cr'
+    );
+    if (isset($img_pos[$fields_args['image_position']])) {
+        $container_class[] = $img_pos[$fields_args['image_position']];
+    }
 }
 $container_class[]='tf_mw';
 $container_class = apply_filters('themify_builder_module_classes', $container_class, $mod_name, $element_id, $fields_args);

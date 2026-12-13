@@ -6,10 +6,12 @@
  * @package Themify
  */
 defined('ABSPATH') || exit;
+require_once __DIR__ . '/includes/class-themify-woocommerce-settings.php';
 
 class Themify_Import_Helper {
 
     const DEMO_KEY = 'tf_demo';
+    const VERIFIED_MENU_IMPORT_API = 1;
 
     public static function init() {
         add_action('wp_ajax_themify_import_terms', array(__CLASS__, 'import_ajax_terms'));
@@ -32,6 +34,9 @@ class Themify_Import_Helper {
                 self::set_time_limit();
                 self::raise_memory_limit();
                 $posts = json_decode($posts, true);
+                if (!empty($posts) && current_user_can('manage_options')) {
+                    Themify_WooCommerce_Settings::enable_for_demo();
+                }
                 $skinId = !empty($_POST['id']) ? $_POST['id'] : 'default';
                 $ids = array();
                 foreach ($posts as $post) {
@@ -61,6 +66,9 @@ class Themify_Import_Helper {
                 self::set_time_limit();
                 self::raise_memory_limit();
                 $terms = json_decode($terms, true);
+                if (!empty($terms) && current_user_can('manage_options')) {
+                    Themify_WooCommerce_Settings::enable_for_demo();
+                }
                 $skinId = !empty($_POST['id']) ? $_POST['id'] : 'default';
                 $ids = array();
                 foreach ($terms as $term) {
@@ -90,6 +98,9 @@ class Themify_Import_Helper {
                 self::set_time_limit();
                 self::raise_memory_limit();
                 $settings = json_decode($settings, true);
+                if (!empty($settings) && current_user_can('manage_options')) {
+                    Themify_WooCommerce_Settings::enable_for_demo();
+                }
                 $skinId = !empty($_POST['id']) ? $_POST['id'] : 'default';
                 $id = self::import_settings($settings, $skinId);
                 if ($id !== false) {
@@ -209,9 +220,14 @@ class Themify_Import_Helper {
         } else {
             $data = array();
         }
+        $keepModified = !empty($data['keep_modify']) && $data['keep_modify'] !== '0';
+        wp_send_json_success(static::erase_demo_content($keepModified));
+    }
+
+    /** Native erase pass shared by the manual and programmatic importers. */
+    public static function erase_demo_content(bool $keepModified = true) {
         self::set_time_limit();
         self::raise_memory_limit();
-        $keepModified = !empty($data['keep_modify']) && $data['keep_modify'] !== '0';
         $isWc = themify_is_woocommerce_active();
         $wc_pages = array();
         if ($isWc === true) {
@@ -397,7 +413,7 @@ class Themify_Import_Helper {
         } else {
             $response = self::has_demo_content() ? 'hasdemo' : 0;
         }
-        wp_send_json_success($response);
+        return $response;
     }
 
     public static function erase_product($id, $keepModified = false) {
@@ -619,7 +635,37 @@ class Themify_Import_Helper {
         return false;
     }
 
-    public static function import_post(array $post, $skinId = 'default', $update = false) {
+    /** A native demo receipt must refer to a live, readable record of the expected type. */
+    protected static function demo_published_post($id, string $type): bool {
+        if (!is_numeric($id) || $id <= 0) {
+            return false;
+        }
+        $post = get_post((int) $id);
+        return $post && $post->post_type === $type && $post->post_status === 'publish' && empty($post->post_password) && current_user_can('read_post', (int) $id);
+    }
+
+    protected static function demo_post_reusable($id, string $type, $source_id, string $skin_id): bool {
+        if (!self::demo_published_post($id, $type)) {
+            return false;
+        }
+        $items = json_decode((string) Themify_Storage::get(static::DEMO_KEY), true);
+        foreach ($items[$skin_id]['post'] ?? array() as $old_id => $new_id) {
+            if ((int) $old_id !== (int) $source_id && (int) $new_id === (int) $id) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    protected static function demo_term_usable($id, string $taxonomy): bool {
+        if (!is_numeric($id) || $id <= 0) {
+            return false;
+        }
+        $term = term_exists((int) $id, $taxonomy);
+        return !empty($term) && !is_wp_error($term);
+    }
+
+    public static function import_post(array $post, $skinId = 'default', $update = false, bool $verify = false) {
         if (!empty($post)) {
 
             if (post_type_exists($post['post_type'])) {
@@ -641,7 +687,7 @@ class Themify_Import_Helper {
                     $post['post_modified'] = $post['post_date'];
                 }
                 if ($post['post_type'] === 'nav_menu_item') {
-                    return self::import_menu_item($post, $skinId, $update);
+                    return self::import_menu_item($post, $skinId, $update, $verify);
                 }
                 $old_id = $post['ID'];
                 $isWcPage = false;
@@ -650,18 +696,30 @@ class Themify_Import_Helper {
                 /* With tbp_template, different Themes can have duplicate templates so skip post_exists */
                 if ($post['post_type'] !== 'tbp_template') {
                     $isWcPage = !empty($post['is_wc_page']) && themify_is_woocommerce_active();
-                    $post_id = isset($post['post_date'], $post['post_title']) ? post_exists($post['post_title'], '', $post['post_date'], $post['post_type']) : 0;
+                    $post_id = $verify ? self::get_import_id($old_id, $skinId) : 0;
+                    if (!$verify || !self::demo_post_reusable($post_id, $post['post_type'], $old_id, $skinId)) {
+                        $post_id = isset($post['post_date'], $post['post_title']) ? post_exists($post['post_title'], '', $post['post_date'], $post['post_type'], $verify ? 'publish' : '') : 0;
+                    }
+                    if ($verify && !self::demo_post_reusable($post_id, $post['post_type'], $old_id, $skinId)) {
+                        $post_id = 0;
+                    }
                     if ($isWcPage === true && !$post_id && isset($post['post_name'])) {
                         $post_id = wc_get_page_id(str_replace('-', '', $post['post_name'])); //wc doesn't check if a post exist
+                    }
+                    if ($verify && !self::demo_post_reusable($post_id, $post['post_type'], $old_id, $skinId)) {
+                        $post_id = 0;
                     }
                     if (!$post_id) {
                         $post_id = self::get_import_id($old_id, $skinId);
                     }
-                    if (!$post_id || $post_id <= 0 || get_post_type($post_id) !== $post['post_type']) {
+                    if (!$post_id || $post_id <= 0 || get_post_type($post_id) !== $post['post_type'] || ($verify && !self::demo_post_reusable($post_id, $post['post_type'], $old_id, $skinId))) {
                         $post_id = 0;
                     }
                     if ($post_id > 0) {
                         if ($update === true) {
+                            if ($verify && !current_user_can('edit_post', $post_id)) {
+                                return false;
+                            }
                             $post['ID'] = $post_id;
                         } else {
                             return $post_id;
@@ -669,8 +727,11 @@ class Themify_Import_Helper {
                     }
 
                     if ($post['post_parent'] > 0) {
-						$parent_id = self::get_import_id($post['post_parent'], $skinId);
-						$post['post_parent'] = empty( $parent_id ) ? 0 : $parent_id;
+                        $parent_id = self::get_import_id($post['post_parent'], $skinId);
+                        if ($verify && !self::demo_published_post($parent_id, $post['post_type'] === 'product_variation' ? 'product' : $post['post_type'])) {
+                            return false;
+                        }
+                        $post['post_parent'] = empty( $parent_id ) ? 0 : $parent_id;
                     }
 
                     /**
@@ -712,6 +773,9 @@ class Themify_Import_Helper {
                 $post_id = (int) $post_id;
                 if (!empty($builder)) {
                     $res = ThemifyBuilder_Data_Manager::update_builder_meta($post_id, $builder, false);
+                    if ($verify && isset($res['mid']) && ($res['mid'] === false || ($res['mid'] > 0 && empty(ThemifyBuilder_Data_Manager::get_data($post_id, false, true))))) {
+                        return false;
+                    }
                     if (!empty($res['mid'])) {
                         Themify_Global_Styles::save_used_global_styles($res['builder_data'], $post_id);
                     }
@@ -743,24 +807,98 @@ class Themify_Import_Helper {
         }
     }
 
-    public static function import_menu_item(array $post, $skinId = 'default', $update = false) {
+    /** Resolve a native menu reference consistently during verified import and readback. */
+    protected static function demo_menu_object(array $post, string $skin_id) {
+        $source = (int) ($post['demo_menu_source_id'] ?? 0);
+        $mapped = $source ? self::get_import_id($source, $skin_id, 'taxonomy') : 0;
+        $reference = $post['tax_input']['nav_menu'] ?? '';
+        $menu = ($source && !$mapped) || (!is_string($reference) && !is_int($reference)) ? false : wp_get_nav_menu_object($mapped ? (int) $mapped : $reference);
+        if (!$menu || is_wp_error($menu)) {
+            return new WP_Error('demo_menu_import_failed', 'The destination demo menu could not be resolved.', array('feature' => 'menu-destination'));
+        }
+        return $menu;
+    }
+
+    /** Native references may be source IDs, slugs or symbolic WooCommerce page names. */
+    protected static function demo_menu_target(array $meta, string $skin_id) {
+        $type = $meta['_menu_item_type'] ?? '';
+        $object = $meta['_menu_item_object'] ?? '';
+        if ($type === 'custom') {
+            return 0;
+        }
+        if ($type === 'post_type_archive') {
+            return is_string($object) && post_type_exists($object) ? 0 : new WP_Error('demo_menu_target_failed', 'The demo menu archive post type is unavailable.', array('feature' => 'menu-target-archive'));
+        }
+        if (!in_array($type, array('post_type', 'taxonomy'), true) || !is_string($object) || $object === '' || ($type === 'post_type' ? !post_type_exists($object) : !taxonomy_exists($object))) {
+            return new WP_Error('demo_menu_import_failed', 'The demo menu item has an unsupported target type.', array('feature' => 'menu-target-type'));
+        }
+        $source = $meta['_menu_item_object_id'] ?? null;
+        $valid = static fn($id) => $type === 'post_type' ? self::demo_published_post($id, $object) : self::demo_term_usable($id, $object);
+        $id = is_numeric($source) ? self::get_import_id((int) $source, $skin_id, $type) : 0;
+        if ($valid($id)) {
+            return (int) $id;
+        }
+        if ($type === 'post_type' && $object === 'page' && is_string($source) && !is_numeric($source) && function_exists('wc_get_page_id')) {
+            $wc_page = str_replace('-', '', $source);
+            if (in_array($wc_page, array('shop', 'cart', 'checkout', 'myaccount', 'terms'), true)) {
+                $id = wc_get_page_id($wc_page);
+                if ($valid($id)) {
+                    return (int) $id;
+                }
+            }
+        }
+        $slug = $meta['slug'] ?? '';
+        if ($slug === '' && is_string($source) && !is_numeric($source) && preg_match('/^[a-z0-9_-]+$/D', $source)) {
+            $slug = $source;
+        }
+        if (is_string($slug) && $slug !== '') {
+            if ($type === 'taxonomy') {
+                $id = self::get_term_id_by_slug($slug, $object);
+                if ($valid($id)) {
+                    return (int) $id;
+                }
+            } else {
+                $page = get_page_by_path($slug, OBJECT, $object);
+                if ($page && $valid($page->ID)) {
+                    return (int) $page->ID;
+                }
+                // get_page_by_path can return a trashed record; query only published matches.
+                $matches = get_posts(array('name' => $slug, 'post_type' => $object, 'post_status' => 'publish', 'posts_per_page' => 2, 'no_found_rows' => true, 'fields' => 'ids'));
+                if (count($matches) === 1 && $valid($matches[0])) {
+                    return (int) $matches[0];
+                }
+            }
+        }
+        return new WP_Error('demo_menu_target_failed', 'A demo menu item references content that could not be resolved to a published post or existing term.', array('feature' => 'menu-target-' . sanitize_key($object)));
+    }
+
+    public static function import_menu_item(array $post, $skinId = 'default', $update = false, bool $verify = false) {
         if ($post['post_type'] === 'nav_menu_item' && isset($post['tax_input']['nav_menu'])) {
-            $oldId = (!empty($post['post_title']) && !empty($post['post_date'])) ? post_exists($post['post_title'], '', $post['post_date'], $post['post_type']) : false;
+            $oldId = $verify ? self::get_import_id($post['ID'], $skinId) : 0;
+            if (!$verify || !self::demo_post_reusable($oldId, 'nav_menu_item', $post['ID'], $skinId)) {
+                $oldId = (!empty($post['post_title']) && !empty($post['post_date'])) ? post_exists($post['post_title'], '', $post['post_date'], $post['post_type'], $verify ? 'publish' : '') : false;
+            }
+            if ($verify && !self::demo_post_reusable($oldId, 'nav_menu_item', $post['ID'], $skinId)) {
+                $oldId = 0;
+            }
             if (!$oldId) {
                 $oldId = self::get_import_id($post['ID'], $skinId);
             }
-            if (!$oldId || get_post_type($oldId) !== $post['post_type']) {
+            if (!$oldId || get_post_type($oldId) !== $post['post_type'] || ($verify && !self::demo_post_reusable($oldId, 'nav_menu_item', $post['ID'], $skinId))) {
                 $oldId = 0;
-            } elseif ($update === false) {
+            } elseif ($update === false && !$verify) {
                 return true;
             }
-            $m = wp_get_nav_menu_object($post['tax_input']['nav_menu']);
+            $m = $verify ? self::demo_menu_object($post, $skinId) : wp_get_nav_menu_object($post['tax_input']['nav_menu']);
+            if ($verify && is_wp_error($m)) {
+                return $m;
+            }
             if (empty($m) || is_wp_error($m)) {
                 return array('msg' => sprintf(__("Menu %s dosen't exist", 'themify'), $post['tax_input']['nav_menu']));
             }
             $menuId = $m->term_id;
             if (empty($post['meta_input']) || empty($post['meta_input']['_menu_item_type']) || empty($post['meta_input']['_menu_item_object'])) {
-                return false;
+                return $verify ? new WP_Error('demo_menu_import_failed', 'The demo menu item is missing its native target metadata.', array('feature' => 'menu-item-metadata')) : false;
             }
             $meta = $post['meta_input'];
             $menuType = $meta['_menu_item_type'];
@@ -782,7 +920,17 @@ class Themify_Import_Helper {
             if ($args['menu-item-post-date-gmt'] === '') {
                 $args['menu-item-post-date-gmt'] = $args['menu-item-post-date'];
             }
-            if ($menuType !== 'custom') {
+            if ($verify) {
+                $target = self::demo_menu_target($meta, $skinId);
+                if (is_wp_error($target)) {
+                    return $target;
+                }
+                $args['menu-item-object-id'] = $target;
+                if ($menuType === 'custom') {
+                    $args['menu-item-object'] = 'custom';
+                    $args['menu-item-url'] = $meta['_menu_item_url'] ?? '';
+                }
+            } elseif ($menuType !== 'custom') {
                 $objectType = $meta['_menu_item_object'];
                 if (($menuType === 'post_type_archive' || $menuType === 'post_type') && !post_type_exists($objectType)) {
                     return array('msg' => sprintf(__("Post Type %s dosen't exist", 'themify'), $objectType));
@@ -794,7 +942,7 @@ class Themify_Import_Helper {
                     $newId = null;
                     if (!is_numeric($menu_item_id) && function_exists('wc_get_page_id')) {
                         $newId = wc_get_page_id($menu_item_id); //wc doesn't check if a post exist
-                        if ($newId <= 0 || get_post_type($newId) !== $objectType) {
+                        if ($newId <= 0 || get_post_type($newId) !== $objectType || ($verify && !self::demo_published_post($newId, $objectType))) {
                             $newId = null;
                         }
                     } else {
@@ -803,7 +951,7 @@ class Themify_Import_Helper {
                             $newId = self::get_import_id($menu_item_id, $skinId, $menuType);
                         }
                         if ($menuType === 'post_type') {
-                            if (isset($meta['slug']) && (!$newId || get_post_type($newId) !== $objectType)) {
+                            if (isset($meta['slug']) && (!$newId || get_post_type($newId) !== $objectType || ($verify && !self::demo_published_post($newId, $objectType)))) {
                                 $newId = null;
                                 if ($objectType === 'page') {
                                     $newId = get_page_by_path($meta['slug']);
@@ -811,7 +959,7 @@ class Themify_Import_Helper {
                                     $tmp = array(
                                         'name' => $meta['slug'],
                                         'post_type' => $objectType,
-                                        'post_status' => 'any',
+                                        'post_status' => $verify ? 'publish' : 'any',
                                         'no_found_rows' => true,
                                         'posts_per_page' => 1
                                     );
@@ -827,7 +975,7 @@ class Themify_Import_Helper {
                             $newId = self::get_term_id_by_slug($meta['slug'], $objectType, $newId);
                         }
                     }
-                    if (empty($newId)) {
+                    if (empty($newId) || ($verify && (($menuType === 'post_type' && !self::demo_published_post($newId, $objectType)) || ($menuType === 'taxonomy' && !self::demo_term_usable($newId, $objectType))))) {
                         return false;
                     }
                     $args['menu-item-object-id'] = $newId;
@@ -838,14 +986,33 @@ class Themify_Import_Helper {
             $parent = isset($meta['_menu_item_menu_item_parent']) ? (int) $meta['_menu_item_menu_item_parent'] : 0;
             if ($parent > 0) {
                 $parent = self::get_import_id($parent, $skinId);
-                if (!$parent || get_post_type($parent) !== $post['post_type']) {
+                if (!$parent || get_post_type($parent) !== $post['post_type'] || ($verify && (!self::demo_published_post($parent, 'nav_menu_item') || is_object_in_term($parent, 'nav_menu', (int) $menuId) !== true))) {
+                    if ($verify) {
+                        return new WP_Error('demo_menu_parent_failed', 'The imported parent menu item is missing or belongs to another menu.', array('feature' => 'menu-parent'));
+                    }
                     $parent = 0;
                 }
             }
             unset($post);
             $args['menu-item-parent-id'] = $parent;
+            if ($verify && $oldId) {
+                // A matching title/date is insufficient: an item may belong to a different menu or target.
+                if (is_object_in_term($oldId, 'nav_menu', (int) $menuId) !== true ||
+                    get_post_meta($oldId, '_menu_item_type', true) !== $menuType ||
+                    get_post_meta($oldId, '_menu_item_object', true) !== $args['menu-item-object'] ||
+                    (int) get_post_meta($oldId, '_menu_item_menu_item_parent', true) !== (int) $parent ||
+                    ($menuType === 'custom' ? get_post_meta($oldId, '_menu_item_url', true) !== $args['menu-item-url'] : ($menuType !== 'post_type_archive' && (int) get_post_meta($oldId, '_menu_item_object_id', true) !== (int) $args['menu-item-object-id']))) {
+                    $oldId = 0;
+                } elseif (!$update) {
+                    return (int) $oldId;
+                }
+            }
             $post_id = wp_update_nav_menu_item($menuId, $oldId, $args);
             if (!$post_id || is_wp_error($post_id)) {
+                if ($verify) {
+                    $reason = is_wp_error($post_id) ? substr(sanitize_key($post_id->get_error_code()), 0, 80) : 'no-id';
+                    return new WP_Error('demo_menu_write_failed', 'WordPress could not save the demo menu item (' . $reason . ').', array('feature' => 'menu-write-' . $reason));
+                }
                 return false;
             }
             unset($args,
@@ -869,7 +1036,7 @@ class Themify_Import_Helper {
             }
             return $post_id;
         }
-        return false;
+        return $verify ? new WP_Error('demo_menu_import_failed', 'The demo menu item is missing a destination menu.', array('feature' => 'menu-destination')) : false;
     }
 
     public static function import_menu(array $menu, $update = false) {
@@ -976,6 +1143,9 @@ class Themify_Import_Helper {
             }
             if (!empty($settings['style_variables']) && is_array($settings['style_variables']) && class_exists('TF_SV_Framework', false)) {
                 TF_SV_Framework::import_missing_vars($settings['style_variables']);
+            }
+            if (!empty($settings['finalize_demo'])) {
+                return Themify_WooCommerce_Settings::queue_demo_rewrite_flush();
             }
             return true;
         }

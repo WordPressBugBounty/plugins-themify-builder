@@ -554,71 +554,45 @@ if (!class_exists('Themify_Builder_Layouts',false)) {
                 return $redirect_to;
             }
 
-            $type = get_post_type($pIds[0]);
-            $data = array('import' => ($type === self::LAYOUT_PART_SLUG ? 'Layout Parts' : 'Layouts'), 'content' => array());
-            $usedGS = array();
-            foreach ($pIds as $pId) {
-
-                    $data['content'][] = array(
-                    'title' => get_the_title($pId),
-                    'settings' =>ThemifyBuilder_Data_Manager::get_data($pId,true)
-                );
-                // Check for attached GS
-                $usedGS+=Themify_Global_Styles::used_global_styles($pId);
+            $export = self::export_data(array_map('intval', (array) $pIds));
+            if (is_wp_error($export)) {
+                return $redirect_to;
             }
-
-            if ( class_exists( 'TF_SV_Framework', false ) ) {
-                $used_sv = TF_SV_Framework::collect_used_vars( $data['content'] );
-                if ( ! empty( $used_sv ) ) {
-                    $data['used_sv'] = $used_sv;
-                }
-            }
+            $data = $export['data'];
+            $name = 'themify_' . str_replace(' ', '_', $data['import']) . '_export_' . date('Y_m_d');
             if (class_exists('ZipArchive',false)) {
-                $datafile = 'export_file.txt';
-                Themify_Filesystem::put_contents($datafile, serialize($data));
-                $files_to_zip = array($datafile);
-                // Export used global styles
-                if (!empty($usedGS)) {
-                    foreach ($usedGS as $gsID => $gsPost) {
-                        unset($usedGS[$gsID]['id']);
-                        unset($usedGS[$gsID]['url']);
-                        $styling = Themify_Builder_Import_Export::prepare_builder_data($gsPost['data']);
-                        $styling = $styling[0];
-                        if ($gsPost['type'] === 'row' || $gsPost['type'] === 'subrow') {
-                            $styling = $styling['styling'];
-                        } elseif ($gsPost['type'] === 'column') {
-                            $styling = $styling['cols'][0]['styling'];
-                        } else {
-                            $styling = $styling['cols'][0]['modules'][0]['mod_settings'];
-                        }
-                        $usedGS[$gsID]['data'] = $styling;
+                if (!function_exists('wp_tempnam')) {
+                    require_once ABSPATH . 'wp-admin/includes/file.php';
+                }
+                $file = wp_tempnam($name . '.zip');
+                $zip = new ZipArchive();
+                if ($file && $zip->open($file, ZipArchive::OVERWRITE) === true) {
+                    $zip->addFromString('export_file.txt', serialize($data));
+                    // Export used global styles
+                    if (!empty($export['gs'])) {
+                        $zip->addFromString('builder_gs_data_export.txt', json_encode($export['gs']));
                     }
-                    $gs_data = json_encode($usedGS);
-                    $gs_datafile = 'builder_gs_data_export.txt';
-                    Themify_Filesystem::put_contents($gs_datafile, $gs_data);
-                    $files_to_zip[] = $gs_datafile;
+                    $result = $zip->close();
                 }
-                $file = 'themify_' . $data['import'] . '_export_' . date('Y_m_d') . '.zip';
-                $result = self::themify_create_zip($files_to_zip, $file, true);
             }
-            if (isset($result) && $result) {
-                if (( isset($file) ) && ( Themify_Filesystem::exists($file) )) {
-                    ob_start();
-                    header('Pragma: public');
-                    header('Expires: 0');
-                    header('Content-type: application/force-download');
-                    header('Content-Disposition: attachment; filename="' . $file . '"');
-                    header('Content-Transfer-Encoding: Binary');
-                    header('Content-length: ' . filesize($file));
-                    header('Connection: close');
-                    ob_clean();
-                    flush();
-                    echo Themify_Filesystem::get_contents($file);
-                    Themify_Filesystem::delete($datafile, 'f');
-                    Themify_Filesystem::delete($file, 'f');
-                    exit();
-                }
+            if (!empty($result) && Themify_Filesystem::exists($file)) {
+                ob_start();
+                header('Pragma: public');
+                header('Expires: 0');
+                header('Content-type: application/force-download');
+                header('Content-Disposition: attachment; filename="' . $name . '.zip"');
+                header('Content-Transfer-Encoding: Binary');
+                header('Content-length: ' . filesize($file));
+                header('Connection: close');
+                ob_clean();
+                flush();
+                echo Themify_Filesystem::get_contents($file);
+                Themify_Filesystem::delete($file, 'f');
+                exit();
             } else {
+                if (!empty($file) && Themify_Filesystem::exists($file)) {
+                    Themify_Filesystem::delete($file, 'f');
+                }
                 if (ini_get('zlib.output_compression')) {
                     ini_set('zlib.output_compression', 'Off');
                 }
@@ -649,21 +623,163 @@ if (!class_exists('Themify_Builder_Layouts',false)) {
             }
 
             $data = unserialize( stripslashes( $_POST['data'] ), [ 'allowed_classes' => false ] );
-            if ( ! empty( $data ) ) {
-                if ( ! empty( $data['used_sv'] ) && class_exists( 'TF_SV_Framework', false ) ) {
-                    TF_SV_Framework::import_missing_vars( $data['used_sv'] );
+            $gs_data = null;
+            if ( ! empty( $_POST['gs_data'] ) ) {
+                $gs_data = stripslashes( $_POST['gs_data'] );
+                $gs_data = is_serialized( $gs_data ) ? unserialize( $gs_data, [ 'allowed_classes' => false ] ) : json_decode( $gs_data, true );
+            }
+            $result = is_array( $data ) ? self::import_data( $data, is_array( $gs_data ) ? $gs_data : null ) : new WP_Error( 'invalid_input', __( 'Incorrect Import File', 'themify' ) );
+            if ( is_wp_error( $result ) ) {
+                wp_send_json_error( $result->get_error_message() );
+            }
+            wp_send_json_success( $result );
+        }
+
+        /**
+         * Native Layouts / Layout Parts transfer data, shared by the admin
+         * exporter and authorized integrations.
+         *
+         * Options: include_code (bool, default true). Custom JS is exported only
+         * when the current user may manage it for that layout.
+         * strict_gs (bool, default false): return WP_Error when a referenced Global
+         * Style is missing or inaccessible; otherwise it is skipped and listed in gs_missing.
+         *
+         * @param int[] $ids Layouts or Layout Parts of the same type.
+         * @return array|WP_Error {data: array, gs: array, code_excluded: array, gs_missing?: string[]}
+         */
+        public static function export_data( array $ids, array $options = array() ) {
+            $ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
+            if ( empty( $ids ) ) {
+                return new WP_Error( 'invalid_input', __( 'Select Layouts or Layout Parts to export.', 'themify' ) );
+            }
+            $type = get_post_type( $ids[0] );
+            if ( $type !== self::LAYOUT_SLUG && $type !== self::LAYOUT_PART_SLUG ) {
+                return new WP_Error( 'invalid_input', __( 'Only Layouts or Layout Parts can be exported.', 'themify' ) );
+            }
+            $include_code = ! isset( $options['include_code'] ) || $options['include_code'] !== false;
+            $data = array( 'import' => ( $type === self::LAYOUT_PART_SLUG ? 'Layout Parts' : 'Layouts' ), 'content' => array() );
+            $slugs = array();
+            $variable_data = array();
+            $excluded = array();
+            foreach ( $ids as $pId ) {
+                if ( get_post_type( $pId ) !== $type || ! current_user_can( 'edit_post', $pId ) ) {
+                    return new WP_Error( 'permission_denied', __( 'All exported items must be editable and of the same type.', 'themify' ) );
                 }
-                self::set_data( $data );
-                if ( ! empty( $_POST['gs_data'] ) ) {
-                    $gs_data = stripslashes( $_POST['gs_data'] );
-                    $gs_data = is_serialized( $gs_data ) ? unserialize( $gs_data, [ 'allowed_classes' => false ] ) : json_decode( $gs_data );
-                    if ( $gs_data ) {
-                        Themify_Global_Styles::builder_import( $gs_data );
+                $builder = ThemifyBuilder_Data_Manager::get_data( $pId, false, true );
+                $item = array(
+                    'title' => html_entity_decode( get_the_title( $pId ) ),
+                    'settings' => is_array( $builder ) && ! empty( $builder ) ? wp_json_encode( Themify_Builder_Import_Export::prepare_builder_data( $builder ) ) : ''
+                );
+                $css = get_post_meta( $pId, 'tbp_custom_css', true );
+                if ( is_string( $css ) && trim( $css ) !== '' ) {
+                    if ( $include_code ) {
+                        $item['custom_css'] = $css;
+                    } else {
+                        $excluded[ $pId ][] = 'custom_css';
                     }
                 }
+                $js = get_post_meta( $pId, 'tbp_custom_js', true );
+                if ( is_string( $js ) && trim( $js ) !== '' ) {
+                    if ( $include_code && themify_builder_can_edit_custom_js( $pId ) ) {
+                        $item['custom_js'] = $js;
+                    } else {
+                        $excluded[ $pId ][] = 'custom_js';
+                    }
+                }
+                $data['content'][] = $item;
+                if (is_array($builder)) $variable_data[] = $builder;
+                if ( is_array( $builder ) && class_exists( 'Themify_Global_Styles', false ) ) {
+                    $slugs = array_merge( $slugs, Themify_Global_Styles::referenced_slugs( $builder ) );
+                }
             }
+            $slugs = array_values( array_unique( $slugs ) );
+            $gs = ! empty( $slugs ) && class_exists( 'Themify_Global_Styles', false ) ? Themify_Global_Styles::export_data( $slugs ) : array();
+            $missing = array_values( array_diff( $slugs, array_keys( $gs ) ) );
+            if ( $missing && ! empty( $options['strict_gs'] ) ) {
+                return new WP_Error( 'missing_global_style', __( 'A referenced Global Style is missing or inaccessible.', 'themify' ), array( 'slugs' => $missing ) );
+            }
+            if ( class_exists( 'TF_SV_Framework', false ) ) {
+                $used_sv = TF_SV_Framework::collect_used_vars( array($variable_data, $data['content'], $gs) );
+                if ( ! empty( $used_sv ) ) {
+                    $data['used_sv'] = $used_sv;
+                }
+            }
+            $result = array( 'data' => $data, 'gs' => $gs, 'code_excluded' => $excluded );
+            if ( $missing ) {
+                $result['gs_missing'] = $missing;
+            }
+            return $result;
+        }
 
-            wp_send_json_success();
+        /**
+         * Import native Layouts / Layout Parts transfer data.
+         *
+         * Options: include_code (bool, default true). Custom JS is saved through
+         * the Builder save API, which applies the native JS permission check.
+         *
+         * @return array|WP_Error {type, ids, code_skipped}
+         */
+        public static function import_data( array $data, ?array $gs_data = null, array $options = array() ) {
+            if ( ! isset( $data['import'], $data['content'] ) || ! is_array( $data['content'] ) ) {
+                return new WP_Error( 'invalid_input', __( 'Incorrect Import File', 'themify' ) );
+            }
+            if ( $data['import'] === 'Layouts' ) {
+                $type = self::LAYOUT_SLUG;
+            } elseif ( $data['import'] === 'Layout Parts' ) {
+                $type = self::LAYOUT_PART_SLUG;
+            } else {
+                return new WP_Error( 'invalid_input', __( 'Failed to import. Unknown data.', 'themify' ) );
+            }
+            if ( ! current_user_can( 'edit_posts' ) || ! current_user_can( 'publish_posts' ) ) {
+                return new WP_Error( 'permission_denied', __( 'You are not allowed to import Layouts.', 'themify' ) );
+            }
+            $include_code = ! isset( $options['include_code'] ) || $options['include_code'] !== false;
+            if ( ! empty( $data['used_sv'] ) && is_array( $data['used_sv'] ) && class_exists( 'TF_SV_Framework', false ) ) {
+                TF_SV_Framework::import_missing_vars( $data['used_sv'] );
+            }
+            if ( ! empty( $gs_data ) && class_exists( 'Themify_Global_Styles', false ) ) {
+                Themify_Global_Styles::builder_import( $gs_data, true );
+            }
+            $ids = array();
+            $code_skipped = array();
+            foreach ( $data['content'] as $item ) {
+                if ( ! is_array( $item ) || ! isset( $item['title'] ) ) {
+                    continue;
+                }
+                $new_id = wp_insert_post( array(
+                    'post_status' => 'publish',
+                    'post_type' => $type,
+                    'post_author' => get_current_user_id(),
+                    'post_title' => (string) $item['title'],
+                    'post_content' => ''
+                ), true );
+                if ( is_wp_error( $new_id ) || ! $new_id ) {
+                    continue;
+                }
+                $builder = ! empty( $item['settings'] ) ? ( is_string( $item['settings'] ) ? json_decode( $item['settings'], true ) : $item['settings'] ) : array();
+                $css = $js = null;
+                foreach ( array( 'custom_css', 'custom_js' ) as $key ) {
+                    if ( isset( $item[ $key ] ) && is_string( $item[ $key ] ) && $item[ $key ] !== '' ) {
+                        if ( ! $include_code ) {
+                            $code_skipped[ $new_id ][] = $key;
+                        } elseif ( $key === 'custom_css' ) {
+                            $css = wp_slash( $item[ $key ] );
+                        } elseif ( themify_builder_can_edit_custom_js( $new_id ) ) {
+                            $js = wp_slash( $item[ $key ] );
+                        } else {
+                            $code_skipped[ $new_id ][] = $key;
+                        }
+                    }
+                }
+                if ( ( is_array( $builder ) && ! empty( $builder ) ) || $css !== null || $js !== null ) {
+                    ThemifyBuilder_Data_Manager::save_data( is_array( $builder ) ? $builder : array(), $new_id, 'frontend', $css, $js );
+                }
+                $ids[] = (int) $new_id;
+            }
+            if ( empty( $ids ) ) {
+                return new WP_Error( 'import_failed', __( 'No Layouts were imported.', 'themify' ) );
+            }
+            return array( 'type' => $type, 'ids' => $ids, 'code_skipped' => $code_skipped );
         }
 
         public static function admin_enqueue( $screen_id ) {
@@ -682,38 +798,8 @@ if (!class_exists('Themify_Builder_Layouts',false)) {
         }
 
         private static function set_data($data) {
-            $error = false;
-
-            if (!isset($data['import']) || !isset($data['content']) || !is_array($data['content'])) {
-                $error = __('Incorrect Import File', 'themify');
-            } else {
-
-                if ($data['import'] === 'Layouts')
-                    $type = self::LAYOUT_SLUG;
-                elseif ($data['import'] === 'Layout Parts') {
-                    $type = self::LAYOUT_PART_SLUG;
-                } else {
-                    $error = __('Failed to import. Unknown data.', 'themify');
-                }
-
-                if (!$error) {
-
-                    foreach ($data['content'] as $psot) {
-                        $new_id = wp_insert_post(array(
-                            'post_status' => 'publish',
-                            'post_type' => $type,
-                            'post_author' => get_current_user_id(),
-                            'post_title' => $psot['title'],
-                            'post_content' => ''
-                        ));
-                        if (!empty($psot['settings'])) {
-                            ThemifyBuilder_Data_Manager::save_data(json_decode($psot['settings'], true), $new_id);
-                        }
-                    }
-                }
-            }
-
-            return $error;
+            $result = is_array( $data ) ? self::import_data( $data ) : new WP_Error( 'invalid_input', __( 'Incorrect Import File', 'themify' ) );
+            return is_wp_error( $result ) ? $result->get_error_message() : false;
         }
 
         /**

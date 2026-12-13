@@ -476,6 +476,8 @@ final class Themify_Builder_Model {
 
 
     public static function is_module_active(string $mod_name):bool {
+        // The insertion setting must never disable rendering of previously saved blocks.
+        if ($mod_name === 'gutenberg') { return true; }
         if (themify_is_themify_theme()) {
             $data = \themify_get_data();
             $pre = 'setting-page_builder_exc_';
@@ -503,6 +505,7 @@ final class Themify_Builder_Model {
             'fancy-heading'=>true,
             'feature'=>true,
             'gallery'=>true,
+            'gutenberg'=>true,
             'icon'=>true,
             'image'=>true,
             'layout-part'=>true,
@@ -1312,6 +1315,16 @@ final class Themify_Builder_Model {
         return $cache[ $post_type ];
     }
 
+    public static function is_builder_disabled_for_search_or_feed():bool {
+        if ( is_admin() && ! themify_is_ajax() ) {
+            return false;
+        }
+        if ( is_feed() ) {
+            return themify_builder_get( 'setting-page_builder_rss_disable' ) === 'on';
+        }
+        return is_search() && themify_builder_get( 'setting-page_builder_search_disable' ) === 'on';
+    }
+
     /**
      * Parses the settings from a module and applies Advanced Query settings on the $query_arg
      *
@@ -1569,6 +1582,12 @@ final class Themify_Builder_Model {
         }
         $result = json_decode( $result['body'], true );
         if ( ! $result['success'] ) {
+            return new WP_Error( 'captcha_test_fail', __( 'Trouble verifying captcha. Please try again.', 'themify' ) );
+        }
+
+        // reCAPTCHA v3 requires a minimum risk score in addition to token verification.
+        if ( $provider === 'recaptcha' && $keys['version'] === 'v3'
+            && ( ! isset( $result['score'] ) || ! is_numeric( $result['score'] ) || $result['score'] < 0.5 || $result['score'] > 1 ) ) {
             return new WP_Error( 'captcha_test_fail', __( 'Trouble verifying captcha. Please try again.', 'themify' ) );
         }
 

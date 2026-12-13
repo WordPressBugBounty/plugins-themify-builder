@@ -345,8 +345,15 @@ if (!class_exists('Themify_Builder',false)) :
         /**
          * Init function
          */
+        /** Register native addon modules once, including in requests without the frontend wp hook. */
+        public static function setup_modules():void {
+            if (!did_action('themify_builder_setup_modules')) {
+                do_action('themify_builder_setup_modules');
+            }
+        }
+
         private static function setup():void {
-            do_action('themify_builder_setup_modules');
+            self::setup_modules();
             if ((!empty($_REQUEST['action']) && !in_array($_REQUEST['action'], array('tb_update_tick', 'tb_load_module_partial', 'tb_render_element', 'tb_module_favorite', 'themify_regenerate_css_files_ajax', 'render_element_shortcode_ajaxify', 'get_ajax_post_types', 'tb_help'), true) && themify_is_ajax()) || Themify_Builder_Model::is_front_builder_activate()) {
                 Themify_Builder_Component_Module::load_modules();
             }
@@ -709,7 +716,7 @@ if (!class_exists('Themify_Builder',false)) :
             //skip for excerpt hook
             global $wp_current_filter;
 
-            if (!in_array('get_the_excerpt', $wp_current_filter, true) && !Themify_Builder_Model::is_builder_disabled_for_post_type(get_post_type()) && ThemifyBuilder_Data_Manager::has_static_content($content)) {
+            if (!in_array('get_the_excerpt', $wp_current_filter, true) && !Themify_Builder_Model::is_builder_disabled_for_post_type(get_post_type()) && !Themify_Builder_Model::is_builder_disabled_for_search_or_feed() && ThemifyBuilder_Data_Manager::has_static_content($content)) {
                 $empty_placeholder = ThemifyBuilder_Data_Manager::add_static_content_wrapper('');
                 $content = ThemifyBuilder_Data_Manager::update_static_content_string($empty_placeholder, $content);
             }
@@ -740,6 +747,10 @@ if (!class_exists('Themify_Builder',false)) :
             }
 
             if (strpos($post->post_content, '<!--more-->') !== false && !is_single($post->ID) && !is_page($post->ID)) {
+                return $content;
+            }
+
+            if (Themify_Builder_Model::is_builder_disabled_for_search_or_feed()) {
                 return $content;
             }
 

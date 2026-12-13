@@ -20,6 +20,8 @@ class Themify_Enqueue_Assets {
     private static $bufferLevel = 0;
     private static $googleFonts = array();
     private static $guttenbergCss = array();
+    private static $builderAssetVersions = false;
+    private static $assetVersions = array();
     public static $preLoadMedia = array();
     public static $disableGoogleFontsLoad = null;
     public static $isHeader = false;
@@ -285,6 +287,7 @@ class Themify_Enqueue_Assets {
 
     public static function add_css(string $handle, string $src,?array $deps,?string $ver,?string $media = '',bool $in_footer = false) {
         $src = themify_enque($src, false, false);
+        $ver = self::get_version($src, $ver);
         if (!isset(self::$css[$handle], self::$done[$src])) {
             self::$done[$src] = true;
             if (!$media) {
@@ -933,6 +936,9 @@ class Themify_Enqueue_Assets {
         }
         $path = self::getPreLoad();
         if (self::$disableGoogleFontsLoad === null) {
+            if (self::$themeVersion !== null && Themify_Local_Google_Fonts::enabled() && class_exists('TF_SV_Framework', false)) {
+                TF_SV_Framework::register_google_fonts();
+            }
             $path.= self::loadGoogleFonts();
         }
         if (!themify_is_amp() && !preg_match('/<html[^>]*\s(?:amp|⚡)(?:=|[\s>])/i', $body)) {
@@ -1279,6 +1285,7 @@ class Themify_Enqueue_Assets {
         }
         if (!isset(self::$css[$handle])) {
             $src = themify_enque($src, false, false);
+            $ver = self::get_version($src, $ver);
             if ($position === false) {
                 self::$css[$handle] = array('s' => $src, 'v' => $ver);
             } elseif (isset(self::$css[$position])) {
@@ -1311,6 +1318,9 @@ class Themify_Enqueue_Assets {
     public static function addPreLoadMedia(string $src, string $rel = 'preload', string $type = 'image', $ver = '', $m = 'all', string $importance = ''):array {
         if ($type === 'style' || $type === 'script') {
             $src = themify_enque($src, false, false);
+            $ver = self::get_version($src, $ver);
+        } elseif ($type === 'json') {
+            $ver = self::get_version($src, $ver);
         }
 
         if(!isset(self::$done[$src]) && ($rel!=='prefetch' || !isset(self::$preLoadMedia[$src]))){
@@ -1335,7 +1345,8 @@ class Themify_Enqueue_Assets {
     }
 
     public static function add_js($handle, $src, $deps, $ver, $in_footer = true) {
-        wp_enqueue_script($handle, themify_enque($src, false, false), $deps, $ver, $in_footer);
+        $src = themify_enque($src, false, false);
+        wp_enqueue_script($handle, $src, $deps, self::get_version($src, $ver), $in_footer);
     }
 
     public static function unmin_loader_src($src) {
@@ -1613,6 +1624,10 @@ class Themify_Enqueue_Assets {
     public static function loadGoogleFonts() {
         if (!defined('THEMIFY_GOOGLE_FONTS') || THEMIFY_GOOGLE_FONTS == true) {
             $fonts = apply_filters('themify_google_fonts', self::$googleFonts);
+            if (Themify_Local_Google_Fonts::enabled()) {
+                $css = Themify_Local_Google_Fonts::render_requests($fonts);
+                return $css !== '' ? '<style id="tf_gf_fonts_style">'.$css.'</style>' : '';
+            }
             $res = array();
             foreach ($fonts as $font) {
                 if (themify_is_safe_google_font_request($font)) {
@@ -1652,6 +1667,7 @@ class Themify_Enqueue_Assets {
                     $css2_path = '://fonts.googleapis.com/css2?' . $css2_query;
                     $css2_key = Themify_Storage::getHash( 'css2:' . $css2_query );
                     $var_css = Themify_Storage::get( $css2_key, 'tf_fg_css_' );
+                    $var_is_new = false;
                     if ( ! $var_css ) {
                         $resp = function_exists( 'themify_safe_remote_get_with_ssl_fallback' )
                             ? themify_safe_remote_get_with_ssl_fallback( 'https' . $css2_path, array(
@@ -1669,12 +1685,12 @@ class Themify_Enqueue_Assets {
                         $content_type = wp_remote_retrieve_header( $resp, 'content-type' );
                         if ( is_wp_error( $var_css ) || strpos( $content_type, 'text/css' ) === false || strpos( $var_css, 'fonts.gstatic' ) === false ) {
                             $var_css = '';
-                        } else {
-                            $var_css = str_replace( array( "\r\n", "\n", "\r", "\t" ), '', $var_css );
-                            $var_css = preg_replace( '!\s+!', ' ', $var_css );
-                            Themify_Storage::set( $css2_key, $var_css, MONTH_IN_SECONDS * 6, 'tf_fg_css_' );
                         }
+                        $var_is_new = true;
                         unset( $resp );
+                    }
+                    if ( $var_css ) {
+                        $var_css = self::localize_google_font_css( $var_css, $css2_key, $var_is_new );
                     }
                     if ( $var_css ) {
                         $var_css = '<style id="tf_gf_var_fonts_style">' . $var_css . '</style>';
@@ -1718,146 +1734,7 @@ class Themify_Enqueue_Assets {
                     $isNew=true;
                     unset($resp);
                 }
-                if ($css && strpos($css,'fonts.gstatic')!==false) {
-                    $donwload=themify_builder_check('setting-gf','setting-gf');
-                    if($donwload){
-                        $gfFonts=array();
-                        $split=explode('@font-face',$css);
-                        $css='';
-                        $maximum=10;
-                        $i=0;
-                        require_once ABSPATH . 'wp-admin/includes/image.php';
-                        require_once ABSPATH . 'wp-admin/includes/file.php';
-                        require_once ABSPATH . 'wp-admin/includes/media.php';
-                        add_filter('wp_handle_sideload_overrides',array(__CLASS__,'sideload_overrides_google_fonts'),9999,1);
-                        foreach($split as $v){
-                            $v=trim($v);
-                            if($v!=='' && $v[0]==='{'){
-                                $v=explode(';', str_replace(array('{','}'),'',$v));
-                                $arr=array();
-                                foreach($v as $styles){
-                                    $styles=trim($styles);
-                                    if($styles!==''){
-                                        $props=explode(':',str_replace('https:','',$styles));
-                                        if(isset($props[0],$props[1])){
-                                            $prop=trim($props[0]);
-                                            $value=trim($props[1]);
-                                            if($prop==='src'){
-                                                $value=explode(' ',$value)[0];
-                                                $value=trim(str_replace(array('url',')','('),'',trim($value)));
-                                            }
-                                            elseif($prop==='unicode-range'){
-                                                $value=str_replace(' ', '', $value);
-                                            }
-                                            $arr[$prop]=$value;
-                                        }
-                                        elseif(isset($props[0])){
-                                            $arr['subset']=trim($props[0]);
-                                        }
-                                    }
-                                }
-                                if(!empty($arr['src'])){
-                                    if(strpos($arr['src'],'fonts.gstatic')!==false){
-                                        $fkey=$arr['font-family'];
-                                        if(isset($arr['font-style'])){
-                                            $fkey.=$arr['font-style'];
-                                        }
-                                        if(isset($arr['font-weight'])){
-                                            $fkey.=$arr['font-weight'];
-                                        }
-                                        if(isset($arr['unicode-range'])){
-                                            $fkey.=$arr['unicode-range'];
-                                        }
-                                        $googleFontsUrl='https:'.$arr['src'];
-                                        $slug=Themify_Storage::getHash($fkey);
-                                        global $wpdb;
-                                        $query = "SELECT ID FROM $wpdb->posts WHERE post_type='attachment' AND post_parent=0 AND %s LIMIT 1";
-                                        $attachment=$wpdb->get_row(sprintf($query,'post_name="'.esc_sql($slug).'"'));
-                                        if(empty($attachment)){
-                                            $filename=basename($googleFontsUrl);
-                                            $attachment=$wpdb->get_row( sprintf($query, 'guid LIKE "%'.esc_sql($filename).'"'));
-                                        }
-                                        $url=!empty($attachment)?wp_get_attachment_url($attachment->ID):false;
-                                        if($url!==false && !is_file(get_attached_file($attachment->ID))){
-                                            $url=false;
-                                            wp_delete_attachment($attachment->ID,true);
-                                        }
-                                        unset($attachment);
-                                        if($url===false && $i<$maximum && !Themify_Storage::get($slug)){
-                                            Themify_Storage::set($slug,1,MINUTE_IN_SECONDS*2);//set a value to block others threads
-                                            $tmp = download_url($googleFontsUrl,10,false );
-
-                                            if(!is_wp_error( $tmp )){
-                                                $file = array(
-                                                    'size'     => filesize($tmp),
-                                                    'name'=> $filename,
-                                                    'error'=>0,
-                                                    'tmp_name' => $tmp
-                                                );
-                                                $desc=array(trim(str_replace(array('"',"'"),'',$arr['font-family'])));
-                                                if(!empty($arr['subset'])){
-                                                    $desc[]=trim(str_replace(array('/','*'),'',$arr['subset']));
-                                                }
-                                                $desc[]=$arr['font-style'];
-                                                $desc[]=$arr['font-weight'];
-                                                $attach_id=media_handle_sideload( $file, 0,$filename,array(
-                                                    'post_mime_type'=>'font/woff2',
-                                                    'post_content'=>'Google Font: '.implode('-',$desc),
-                                                    'post_name'=>$slug
-                                                ) );
-                                                if(!is_wp_error($attach_id)){
-                                                    $url=wp_get_attachment_url($attach_id);
-                                                    $gfFonts[$googleFontsUrl]=$url;
-                                                }
-                                                unset($desc,$file,$attach_id);
-                                            }
-                                            Themify_Storage::delete($slug);
-                                            Themify_Filesystem::delete($tmp,'f');
-                                        }
-                                        elseif($url!==false){
-                                            $gfFonts[$googleFontsUrl]=$url;
-                                        }
-                                        $arr['src']=$url===false?$googleFontsUrl:$url;
-                                    }
-                                    $css.='@font-face{';
-                                    foreach($arr as $prop=>$vv){
-                                        if($prop!=='subset'){
-                                            if($prop==='src'){
-                                                $vv='url('.$vv.') format("woff2")';
-                                            }
-                                            $css.=$prop.':'.$vv.';';
-                                        }
-                                    }
-                                    $css.='}';
-                                }
-                            }
-                        }
-                        unset($split);
-                        remove_filter('wp_handle_sideload_overrides',array(__CLASS__,'sideload_overrides_google_fonts'),9999);
-                    }
-                    if(($isNew===true && !$donwload) || !empty($gfFonts)){
-                        if(!empty($gfFonts)){
-                            $tmp =Themify_Storage::get($_key,'tf_fg_css_');//maybe another thread has changed it
-                            if($tmp){
-                                $css=strtr($tmp,$gfFonts);
-                            }
-                            unset($gfFonts,$tmp);
-                        }
-                        if($css!==''){
-                            if($isNew===true){
-                                $css = str_replace(array("\r\n","\n","\r","\t"),'',$css);
-                                $css = preg_replace('!\s+!',' ',$css);
-                                $css = str_replace(array(' {',' }','{ ','; ',': ',', '),array('{','}','{',';',':',','),$css);
-                                $css = preg_replace('!/\*[^*]*\*+([^/][^*]*\*+)*/!', '', $css);
-                            }
-                            $css=str_replace(array('font-style:normal;','font-weight:400;'),'',$css);
-                            Themify_Storage::set($_key, $css, MONTH_IN_SECONDS * 6,'tf_fg_css_');
-                        }
-                        else{
-                            Themify_Storage::delete($_key,'tf_fg_css_');
-                        }
-                    }
-                }
+                $css = self::localize_google_font_css($css, $_key, $isNew);
                 if(!$css){
                     $path = ( is_ssl() ? 'https' : 'http' ) . $path;
                     // Use font-display=optional to prevent FOUT: browser uses fallback font rather than
@@ -1878,6 +1755,16 @@ class Themify_Enqueue_Assets {
         return null;
     }
 
+    private static function localize_google_font_css(string $css, string $_key, bool $isNew):string {
+        // This path is only used when local hosting is disabled.
+        if ($css !== '' && $isNew) {
+            $css = preg_replace('!/\*[^*]*\*+([^/][^*]*\*+)*/!', '', $css);
+            Themify_Storage::set($_key, $css, MONTH_IN_SECONDS * 6, 'tf_fg_css_');
+        }
+        return $css;
+    }
+
+    // Retain the public method for compatibility with third-party integrations.
     public static function sideload_overrides_google_fonts(array $overrides):array{
         $overrides['test_size']=$overrides['test_type']=false;
         return $overrides;
@@ -2460,8 +2347,116 @@ class Themify_Enqueue_Assets {
         return $return;
     }
 
-    public static function get_version($url, $ver) {
-        return $ver;
+    /** Enable only for an authorized Builder editing request. */
+    public static function enable_builder_asset_versions():void {
+        if (!self::$builderAssetVersions) {
+            self::$builderAssetVersions = true;
+            // Also cover local assets registered directly with WordPress.
+            add_filter('script_loader_src', array(__CLASS__, 'version_builder_asset_src'), 2);
+            add_filter('style_loader_src', array(__CLASS__, 'version_builder_asset_src'), 2);
+        }
+    }
+
+    private static function asset_relative_path($url):?string {
+        if (!is_string($url) || $url === '') {
+            return null;
+        }
+        $root = rtrim(preg_replace('#^https?:#i', '', THEMIFY_URI), '/') . '/';
+        $url = preg_replace('#^https?:#i', '', strtok($url, '?#'));
+        if (strpos($url, $root) !== 0) {
+            return null;
+        }
+        $relative = substr($url, strlen($root));
+        // Only fixed framework assets, never uploads, external URLs or arbitrary paths.
+        if (!preg_match('#^(?:themify-builder/(?:js|css|json)/|js/|css/|themify-metabox/(?:js|css)/)[a-zA-Z0-9_./-]+\.(?:js|css|json)$#D', $relative)
+            || preg_match('#(?:^|/)\.\.?(?:/|$)#', $relative)
+            || strpos($relative, '/node_modules/') !== false
+            || $relative === 'js/main.js' || $relative === 'js/main.min.js') {
+            return null;
+        }
+        return $relative;
+    }
+
+    private static function asset_version_for_path(string $relative):string {
+        if (!isset(self::$assetVersions[$relative])) {
+            $file = THEMIFY_DIR . '/' . $relative;
+            $mtime = is_file($file) ? @filemtime($file) : false;
+            $version = THEMIFY_VERSION;
+            if ($mtime !== false) {
+                $version .= '.' . $mtime;
+                // The web server may serve a pre-compressed representation of this URL.
+                $gzip = is_file($file . '.gz') ? @filemtime($file . '.gz') : false;
+                if ($gzip !== false) {
+                    $version .= '.' . $gzip;
+                }
+            }
+            self::$assetVersions[$relative] = $version;
+        }
+        return self::$assetVersions[$relative];
+    }
+
+    public static function get_version($url, $ver, bool $editor = false) {
+        if ((!self::$builderAssetVersions && !$editor) || $ver !== THEMIFY_VERSION) {
+            return $ver;
+        }
+        $relative = self::asset_relative_path($url);
+        return $relative === null ? $ver : self::asset_version_for_path($relative);
+    }
+
+    public static function version_builder_asset_src($src) {
+        if (!is_string($src) || strpos($src, 'ver=') === false) {
+            return $src;
+        }
+        $query = parse_url($src, PHP_URL_QUERY);
+        if (!is_string($query)) {
+            return $src;
+        }
+        parse_str($query, $args);
+        $version = self::get_version($src, $args['ver'] ?? null);
+        return $version !== ($args['ver'] ?? null) ? add_query_arg('ver', $version, $src) : $src;
+    }
+
+    /** Per-file versions for the editor's lazy JS/CSS loaders; no public-page scan. */
+    public static function get_builder_asset_versions():array {
+        static $versions = null;
+        if ($versions !== null) {
+            return $versions;
+        }
+        $versions = array();
+        $dirs = array('themify-builder/js/editor', 'themify-builder/css/editor', 'themify-builder/js/modules',
+            'themify-builder/css/modules', 'js/modules', 'css/modules', 'css/grids', 'js/admin', 'themify-metabox/js', 'themify-metabox/css');
+        $scan = static function(string $dir) use (&$scan, &$versions):void {
+            $entries = @scandir(THEMIFY_DIR . '/' . $dir, SCANDIR_SORT_NONE);
+            if ($entries === false) {
+                return;
+            }
+            foreach ($entries as $entry) {
+                if ($entry[0] === '.' || $entry === 'node_modules') {
+                    continue;
+                }
+                $relative = $dir . '/' . $entry;
+                $file = THEMIFY_DIR . '/' . $relative;
+                if (is_link($file)) {
+                    continue;
+                }
+                if (is_dir($file)) {
+                    $scan($relative);
+                } elseif (preg_match('/\.(?:js|css)$/D', $entry) && self::asset_relative_path(THEMIFY_URI . '/' . $relative) !== null) {
+                    $versions[$relative] = self::asset_version_for_path($relative);
+                }
+            }
+        };
+        foreach ($dirs as $dir) {
+            $scan($dir);
+        }
+        foreach (array('css/base.css', 'css/base.min.css', 'js/generate-style.js', 'js/generate-style.min.js',
+            'themify-builder/js/themify-builder-script.js', 'themify-builder/js/themify-builder-script.min.js',
+            'themify-builder/css/themify-builder-style.css', 'themify-builder/css/themify-builder-style.min.css') as $relative) {
+            if (is_file(THEMIFY_DIR . '/' . $relative)) {
+                $versions[$relative] = self::asset_version_for_path($relative);
+            }
+        }
+        return $versions;
     }
 
     public static function load_search_form_css() {

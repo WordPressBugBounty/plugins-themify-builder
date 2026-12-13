@@ -220,10 +220,13 @@
         static getGroup(){
             return ['general', 'site'];
         }
+        // Applied only to newly dropped Menu modules; existing layouts keep their saved settings.
         static default() {
             return {
                 allow_menu_fallback: 'allow_fallback',
-                color_menu: 'accent-color'
+                color_menu: 'accent-color',
+                allow_menu_breakpoint: 'allow_menu',
+                menu_breakpoint: 680
             };
         }
         getExcerpt(data) {

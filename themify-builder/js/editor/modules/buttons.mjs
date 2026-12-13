@@ -1,6 +1,31 @@
 (api => {
     "use strict";
-    const isEventHandlerAttr = name => {
+    const flexAlign = {
+            jc: {
+                start: 1,
+                center: 1,
+                end: 1,
+                'space-between': 1,
+                'space-around': 1,
+                'space-evenly': 1
+            },
+            ai: {
+                baseline: 1,
+                start: 1,
+                center: 1,
+                end: 1,
+                stretch: 1
+            }
+        },
+        flexGap = data => {
+            const gap = data.btn_g;
+            if (gap === undefined || gap === null || gap === '' || isNaN(parseFloat(gap))) {
+                return '';
+            }
+            const unit = data.btn_g_unit === 'px' || data.btn_g_unit === '%' ? data.btn_g_unit : 'em';
+            return gap + unit;
+        },
+        isEventHandlerAttr = name => {
         const local = String(name || '').toLowerCase().split(':').pop();
         return local.startsWith('on');
     };
@@ -298,10 +323,28 @@
                             }
                         },
                         {
+                            id: 'btn_d',
+                            type: 'radio',
+                            label: 'disp',
+                            option_js: true,
+                            default: 'inline',
+                            options: [
+                                {
+                                    value: 'inline',
+                                    name: 'inbl'
+                                },
+                                {
+                                    value: 'flex',
+                                    name: 'flex'
+                                }
+                            ]
+                        },
+                        {
                             id: 'display',
                             type: 'layout',
                             mode: 'sprite',
-                            label: 'disp',
+                            label: '',
+                            wrap_class: 'tb_group_element_inline',
                             options: [
                                 {
                                     img: 'horizontal_button',
@@ -319,6 +362,40 @@
                             }
                         },
                         {
+                            id: 'btn_jc',
+                            type: 'icon_radio',
+                            label: 'jc',
+                            jc: true,
+                            default: 'inherit',
+                            no_toggle: 1,
+                            wrap_class: 'tb_group_element_flex'
+                        },
+                        {
+                            id: 'btn_ai',
+                            type: 'icon_radio',
+                            label: 'ai',
+                            ai: true,
+                            default: 'inherit',
+                            no_toggle: 1,
+                            wrap_class: 'tb_group_element_flex'
+                        },
+                        {
+                            id: 'btn_g',
+                            type: 'range',
+                            label: 'gap',
+                            default_unit: 'em',
+                            wrap_class: 'tb_group_element_flex',
+                            units: {
+                                em: {
+                                    max: 50
+                                },
+                                px: {
+                                    max: 1000
+                                },
+                                '%': ''
+                            }
+                        },
+                        {
                             id: 'fullwidth_button',
                             type: 'toggle_switch',
                             label: 'fw',
@@ -329,10 +406,22 @@
                             },
                             binding: {
                                 checked: {
-                                    hide: 'display'
+                                    hide: [
+                                        'btn_d',
+                                        'display',
+                                        'btn_jc',
+                                        'btn_ai',
+                                        'btn_g'
+                                    ]
                                 },
                                 not_checked: {
-                                    show: 'display'
+                                    show: [
+                                        'btn_d',
+                                        'display',
+                                        'btn_jc',
+                                        'btn_ai',
+                                        'btn_g'
+                                    ]
                                 }
                             }
                         },
@@ -379,6 +468,7 @@
         }
         static default(){
             return {
+                    btn_d: 'flex',
                     content_button: [{
                         label: i18n.btntext,
                         link: 'https://themify.me/',
@@ -401,8 +491,29 @@
                     delete settings[key];
                 }
             }
+            if(settings.btn_d!=='flex'){
+                delete settings.btn_d;
+            }
+            if(!flexAlign.jc[settings.btn_jc]){
+                delete settings.btn_jc;
+            }
+            if(!flexAlign.ai[settings.btn_ai]){
+                delete settings.btn_ai;
+            }
+            if(!flexGap(settings)){
+                delete settings.btn_g;
+                delete settings.btn_g_unit;
+            }
+            else if(settings.btn_g_unit!=='px' && settings.btn_g_unit!=='em' && settings.btn_g_unit!=='%'){
+                settings.btn_g_unit='em';
+            }
             if(settings.fullwidth_button){
                 delete settings.display;
+                delete settings.btn_d;
+                delete settings.btn_jc;
+                delete settings.btn_ai;
+                delete settings.btn_g;
+                delete settings.btn_g_unit;
             }
             if(btns){
                 const btnDef={
@@ -684,7 +795,10 @@
             }
             if (data.fullwidth_button) {
                 classes.push(data.fullwidth_button);
-            } 
+            }
+            else if (data.btn_d === 'flex') {
+                classes.push('buttons-flex');
+            }
             else if (data.display) {
                 classes.push(data.display);
             }
@@ -734,6 +848,18 @@
                 }
             },{passive:true})
             .className = classes.join(' ');
+            if (!data.fullwidth_button && data.btn_d === 'flex') {
+                const gap = flexGap(data);
+                if (flexAlign.jc[data.btn_jc]) {
+                    module.style.setProperty('--tb_b_jc', data.btn_jc);
+                }
+                if (flexAlign.ai[data.btn_ai]) {
+                    module.style.setProperty('--tb_b_ai', data.btn_ai);
+                }
+                if (gap) {
+                    module.style.setProperty('--tb_b_g', gap);
+                }
+            }
     
             for (let i = 0,len=arr.length; i < len; ++i) {
                 let item=this._getItem(arr[i],data);

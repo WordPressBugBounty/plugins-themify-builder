@@ -6,9 +6,7 @@ if(platform !== 'win32' && platform !== 'darwin' && OSTYPE !== 'cygwin' && OSTYP
         './cleaner.mjs',
         './themify-builder-app.mjs',
         './package.json',
-        './webpack.config.mjs',
-        './modules',
-        './components'
+        './webpack.config.mjs'
     ];
     for(let i=dirs.length-1;i>-1;--i){
         try {

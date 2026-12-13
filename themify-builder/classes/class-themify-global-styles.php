@@ -249,7 +249,7 @@ if (!class_exists('Themify_Global_Styles',false)) :
                         $args['styles'] = !empty($args['styles']['cols']) ? $args['styles']['cols'][0] : array();
                     }
                     if ($type === 'column' || $type === 'row') {
-                        $args['styles'] = isset($args['styling']) ? $args['styling'] : array();
+                        $args['styles'] = isset($args['styles']['styling']) && is_array($args['styles']['styling']) ? $args['styles']['styling'] : array();
                     } else {
                         $args['styles'] = !empty($args['styles']['modules']) ? $args['styles']['modules'][0]['mod_settings'] : array();
                     }
@@ -514,6 +514,7 @@ if (!class_exists('Themify_Global_Styles',false)) :
             $limit = empty($args['limit']) ? 10 : $args['limit'];
             $paged = empty($args['paged']) ? '' : $args['paged'];
             $data = empty($args['data']) ? false : $args['data'];
+            $read_only = !empty($args['read_only']);
             $exclude = empty($args['loaded']) ? array() : $args['loaded'];
             $include = empty($args['include']) ? array() : $args['include'];
             $preview = empty($args['preview']) ? false : $args['preview'];
@@ -561,7 +562,7 @@ if (!class_exists('Themify_Global_Styles',false)) :
                         $globalStyles[$slug]['preview'] = Themify_Builder::render($post_id);
                     }
                     if ($data === true) {
-                        $globalStyles[$slug]['data'] = ThemifyBuilder_Data_Manager::get_data($post_id);
+                        $globalStyles[$slug]['data'] = ThemifyBuilder_Data_Manager::get_data($post_id, false, $read_only);
                     }
                 }
                 if ($preview === true) {
@@ -874,16 +875,33 @@ if (!class_exists('Themify_Global_Styles',false)) :
          * @return array
          */
         public static function builder_import($data,bool $onlySave = false):array {
-            $data = is_array($data) ? json_decode(json_encode($data), true) : $data;
+            $data = is_array($data) || is_object($data) ? json_decode(json_encode($data), true) : $data;
             $used_gs = $exist_posts = array();
+            // Builder Pro exports one {slug: style} group per template; accept both shapes.
+            if (is_array($data) && !empty($data) && array_keys($data) === range(0, count($data) - 1)) {
+                $flat = array();
+                foreach ($data as $group) {
+                    if (is_array($group) && !isset($group['title'], $group['type'])) {
+                        $flat += $group;
+                    }
+                }
+                $data = $flat;
+            }
             if (is_array($data) && !empty($data)) {
                 foreach ($data as $slug => $post) {
+                    if (!is_array($post) || !isset($post['title'], $post['type']) || !is_string($slug) && !is_int($slug)) {
+                        continue;
+                    }
+                    $slug = sanitize_title((string) $slug);
+                    if ($slug === '') {
+                        continue;
+                    }
                     $post_id = get_page_by_path($slug, OBJECT, self::SLUG);
                     if (empty($post_id)) {
                         $args = array(
                             'style-name' => $post['title'],
                             'style-type' => $post['type'],
-                            'styles' => $post['data'],
+                            'styles' => isset($post['data']) ? $post['data'] : array(),
                             'slug' => $slug
                         );
                         if ($gsPost = self::add_new($args)) {
@@ -920,24 +938,107 @@ if (!class_exists('Themify_Global_Styles',false)) :
             }
 
             $id = (int) $_POST['id'];
-            $post = self::get_global_styles(array('include' => array($id), 'data' => true));
-            if (empty($post)) {
+            $post = get_post($id);
+            if (empty($post) || $post->post_type !== self::SLUG || !current_user_can('read_post', $id)) {
                 die;
             }
-            $post = current($post);
-            unset($post['id'], $post['url']);
-            $styling = Themify_Builder_Import_Export::prepare_builder_data($post['data']);
-            $styling = $styling[0];
-            if ($post['type'] === 'row' || $post['type'] === 'subrow') {
-                $styling = $styling['styling'];
-            } elseif ($post['type'] === 'column') {
-                $styling = $styling['cols'][0]['styling'];
-            } else {
-                $styling = $styling['cols'][0]['modules'][0]['mod_settings'];
+            $data = self::export_data(array($post->post_name));
+            if (empty($data)) {
+                die;
             }
-            $post['data'] = $styling;
-            echo json_encode([$id => $post], true);
+            echo json_encode($data);
             die;
+        }
+
+        /**
+         * Convert a stored Global Style to a native transfer format (no IDs or URLs).
+         * $full=false: title, type and styling only (Global Styles screen, Saved Layouts and Builder Pro).
+         * $full=true: title, type and the stored Builder data (editor layout export).
+         *
+         * @param array $gsPost Item returned by get_global_styles() with data.
+         * @return array|null
+         */
+        public static function export_style(array $gsPost, bool $full = false) {
+            if (empty($gsPost['data']) || !is_array($gsPost['data']) || empty($gsPost['type'])) {
+                return null;
+            }
+            if ($full) {
+                return array(
+                    'title' => isset($gsPost['title']) ? html_entity_decode((string) $gsPost['title']) : '',
+                    'type' => (string) $gsPost['type'],
+                    'data' => $gsPost['data']
+                );
+            }
+            $styling = Themify_Builder_Import_Export::prepare_builder_data($gsPost['data']);
+            $styling = isset($styling[0]) && is_array($styling[0]) ? $styling[0] : array();
+            if ($gsPost['type'] === 'row' || $gsPost['type'] === 'subrow') {
+                $styling = isset($styling['styling']) ? $styling['styling'] : array();
+            } elseif ($gsPost['type'] === 'column' || $gsPost['type'] === 'subcolumn') {
+                $styling = isset($styling['cols'][0]['styling']) ? $styling['cols'][0]['styling'] : array();
+            } else {
+                $styling = isset($styling['cols'][0]['modules'][0]['mod_settings']) ? $styling['cols'][0]['modules'][0]['mod_settings'] : array();
+            }
+            return array(
+                'title' => isset($gsPost['title']) ? html_entity_decode((string) $gsPost['title']) : '',
+                'type' => (string) $gsPost['type'],
+                'data' => is_array($styling) ? $styling : array()
+            );
+        }
+
+        /**
+         * Native Global Styles transfer data, shared by the admin exporter,
+         * the Builder/Pro/Layout exporters and authorized integrations.
+         *
+         * @param array $slugs Global Style slugs; empty exports every published style.
+         * @param bool $full Keep the stored Builder data (editor format) instead of styling only.
+         * @return array Slug => {title, type, data}
+         */
+        public static function export_data(array $slugs = array(), bool $full = false):array {
+            $args = array('limit' => -1, 'data' => true, 'read_only' => true);
+            if (!empty($slugs)) {
+                $args['post_names'] = array_values(array_unique(array_filter($slugs, 'is_string')));
+                if (empty($args['post_names'])) {
+                    return array();
+                }
+            }
+            $result = array();
+            foreach (self::get_global_styles($args) as $slug => $gsPost) {
+                if (!empty($gsPost['id'])) {
+                    $source = get_post($gsPost['id']);
+                    if (!$source || !current_user_can('read_post', (int) $gsPost['id']) || $source->post_password !== '') continue;
+                }
+                $item = self::export_style($gsPost, $full);
+                if ($item !== null) {
+                    $result[$slug] = $item;
+                }
+            }
+            return $result;
+        }
+
+        /**
+         * Global Style slugs referenced by native Builder data.
+         *
+         * @param array $builder_data
+         * @return array
+         */
+        public static function referenced_slugs(array $builder_data):array {
+            $slugs = array();
+            $walk = static function ($value) use (&$walk, &$slugs) {
+                if (!is_array($value)) {
+                    return;
+                }
+                foreach ($value as $key => $item) {
+                    if ($key === 'global_styles' && is_string($item)) {
+                        foreach (preg_split('/\s+/', trim($item), -1, PREG_SPLIT_NO_EMPTY) as $slug) {
+                            $slugs[$slug] = $slug;
+                        }
+                    } elseif (is_array($item)) {
+                        $walk($item);
+                    }
+                }
+            };
+            $walk($builder_data);
+            return array_values($slugs);
         }
 
         /**

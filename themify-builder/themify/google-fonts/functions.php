@@ -36,7 +36,7 @@ function themify_get_google_fonts_file() {
 }
 
 function themify_get_variable_fonts_list() {
-    return apply_filters( 'themify_variable_fonts_list', array(
+    $fonts = array(
         'Advent Pro'          => [ 100, 200, 300, 'r', 500, 600, 700, 800, 900, '100i', '200i', '300i', 'i', '500i', '600i', '700i', '800i', '900i' ],
         'Anek Latin'          => [ 100, 200, 300, 'r', 500, 600, 700, 800 ],
         'Anybody'             => [ 100, 200, 300, 'r', 500, 600, 700, 800, 900, '100i', '200i', '300i', 'i', '500i', '600i', '700i', '800i', '900i' ],
@@ -53,6 +53,9 @@ function themify_get_variable_fonts_list() {
         'Hubot Sans'          => [ 200, 300, 'r', 500, 600, 700, 800, 900, '200i', '300i', 'i', '500i', '600i', '700i', '800i', '900i' ],
         'IBM Plex Sans'       => [ 100, 200, 300, 'r', 500, 600, 700, '100i', '200i', '300i', 'i', '500i', '600i', '700i' ],
         'Inconsolata'         => [ 200, 300, 'r', 500, 600, 700, 800, 900 ],
+        'Inter'               => [ 100, 200, 300, 'r', 500, 600, 700, 800, 900, '100i', '200i', '300i', 'i', '500i', '600i', '700i', '800i', '900i' ],
+        'Montserrat'          => [ 100, 200, 300, 'r', 500, 600, 700, 800, 900, '100i', '200i', '300i', 'i', '500i', '600i', '700i', '800i', '900i' ],
+        'Roboto Flex'         => [ 100, 200, 300, 'r', 500, 600, 700, 800, 900, 1000 ],
         'Instrument Sans'     => [ 'r', 500, 600, 700, 'i', '500i', '600i', '700i' ],
         'Kalnia'              => [ 100, 200, 300, 'r', 500, 600, 700 ],
         'League Gothic'       => [ 'r' ],
@@ -85,93 +88,110 @@ function themify_get_variable_fonts_list() {
         'Truculenta'          => [ 100, 200, 300, 'r', 500, 600, 700, 800, 900 ],
         'Ubuntu Sans'         => [ 100, 200, 300, 'r', 500, 600, 700, 800, '100i', '200i', '300i', 'i', '500i', '600i', '700i', '800i' ],
         'Zalando Sans'        => [ 200, 300, 'r', 500, 600, 700, 800, 900, '200i', '300i', 'i', '500i', '600i', '700i', '800i', '900i' ],
-    ) );
+    );
+    // Extend the bundled list using cached Google axis metadata only. No HTTP request here.
+    $axes = get_transient('themify_var_fonts_axes_v2');
+    if (is_array($axes) && $axes) {
+        static $catalog = null;
+        if ($catalog === null) { $catalog = include __DIR__ . '/google-fonts.php'; }
+        foreach ($axes as $name => $axis) {
+            if (!isset($catalog[$name])) { continue; }
+            $variants = is_array($catalog[$name]) ? $catalog[$name][1] : array('r');
+            if (!empty($variants)) { $fonts[$name] = $variants; }
+        }
+    }
+    return apply_filters('themify_variable_fonts_list', $fonts);
 }
 
-function themify_get_variable_fonts_wdth_ranges() {
-    $fonts = array_keys( themify_get_variable_fonts_list() );
-    $cached = get_transient( 'themify_var_fonts_wdth' );
-    if ( is_array( $cached ) ) {
-        return array_intersect_key( $cached, array_flip( $fonts ) );
-    }
-
+/** Refresh only on font loading/editor requests, with a short failure cooldown. */
+function themify_get_variable_fonts_axis_metadata(): array {
+    $cached = get_transient('themify_var_fonts_axes_v2');
+    if (is_array($cached)) { return $cached; }
     $ranges = array();
-    $response = wp_remote_get(
-        'https://fonts.google.com/metadata/fonts',
-        array(
-            'timeout' => 15,
-            'user-agent' => 'Mozilla/5.0 (compatible; Themify/1.0)',
-        )
-    );
-
-    if ( ! is_wp_error( $response ) ) {
-        $body = wp_remote_retrieve_body( $response );
-        $data = json_decode( $body, true );
-        if ( is_array( $data ) && ! empty( $data['familyMetadataList'] ) ) {
-            foreach ( $data['familyMetadataList'] as $family ) {
-                if ( empty( $family['family'] ) || empty( $family['axes'] ) ) {
-                    continue;
-                }
-                foreach ( $family['axes'] as $axis ) {
-                    if ( isset( $axis['tag'] ) && 'wdth' === $axis['tag'] ) {
-                        $ranges[ $family['family'] ] = array(
-                            (int) round( $axis['min'] ),
-                            (int) round( $axis['max'] ),
-                        );
-                        break;
-                    }
-                }
+    $response = wp_safe_remote_get('https://fonts.google.com/metadata/fonts', array(
+        'timeout' => 3,
+        'redirection' => 0,
+        'sslverify' => true,
+        'limit_response_size' => 20 * 1024 * 1024,
+        'user-agent' => 'Mozilla/5.0 (compatible; Themify/1.0)',
+    ));
+    if (!is_wp_error($response) && 200 === (int) wp_remote_retrieve_response_code($response)) {
+        $body = wp_remote_retrieve_body($response);
+        if (strpos($body, ")]}'") === 0) { $body = substr($body, strpos($body, "\n") + 1); }
+        $data = json_decode($body, true);
+        foreach ($data['familyMetadataList'] ?? array() as $family) {
+            if (empty($family['family']) || empty($family['axes'])) { continue; }
+            foreach ($family['axes'] as $axis) {
+                if (!in_array($axis['tag'] ?? '', array('wdth', 'wght'), true) || !is_numeric($axis['min'] ?? null) || !is_numeric($axis['max'] ?? null) || $axis['min'] >= $axis['max']) { continue; }
+                $ranges[$family['family']][$axis['tag']] = array((float) $axis['min'], (float) $axis['max']);
             }
         }
     }
+    set_transient('themify_var_fonts_axes_v2', $ranges, $ranges ? WEEK_IN_SECONDS : 300);
+    return $ranges;
+}
 
-    if ( ! empty( $ranges ) ) {
-        set_transient( 'themify_var_fonts_wdth', $ranges, WEEK_IN_SECONDS );
+function themify_get_variable_fonts_wdth_ranges() {
+    $ranges = array();
+    foreach (themify_get_variable_fonts_axis_metadata() as $name => $axes) {
+        if (isset($axes['wdth'])) { $ranges[$name] = $axes['wdth']; }
     }
-
-    return array_intersect_key( $ranges, array_flip( $fonts ) );
+    return array_intersect_key($ranges, themify_get_variable_fonts_list());
 }
 
 function themify_get_variable_font_css2_param( string $name ): string {
+    $metadata = themify_get_variable_fonts_axis_metadata();
     $fonts = themify_get_variable_fonts_list();
-    $weights = array();
-    $has_italic = false;
-    foreach ( $fonts[ $name ] ?? array() as $variant ) {
-        if ( 'i' === $variant ) {
-            $has_italic = true;
-            $weights[] = 400;
-            continue;
-        }
-        if ( is_string( $variant ) && substr( $variant, -1 ) === 'i' ) {
-            $has_italic = true;
-            $variant = substr( $variant, 0, -1 );
-        }
-        if ( 'r' === $variant ) {
-            $weights[] = 400;
-        } elseif ( is_numeric( $variant ) ) {
-            $weights[] = (int) $variant;
-        }
+    $weights = array(0 => array(), 1 => array());
+    foreach ($fonts[$name] ?? array('r') as $variant) {
+        $variant = (string) $variant;
+        $italic = substr($variant, -1) === 'i' ? 1 : 0;
+        $value = $italic ? substr($variant, 0, -1) : $variant;
+        $weights[$italic][] = is_numeric($value) ? (int) $value : 400;
     }
-    if ( empty( $weights ) ) {
-        $weights = array( 400 );
-    }
-    $min = min( $weights );
-    $max = max( $weights );
     $wdth = themify_get_variable_fonts_wdth_ranges();
-    $enc = str_replace( ' ', '+', $name );
-    if ( isset( $wdth[ $name ] ) ) {
-        $axis = 'ital,wdth,wght@0,' . (int) $wdth[ $name ][0] . '..' . (int) $wdth[ $name ][1] . ',' . $min . '..' . $max;
-        if ( $has_italic ) {
-            $axis .= ';1,' . (int) $wdth[ $name ][0] . '..' . (int) $wdth[ $name ][1] . ',' . $min . '..' . $max;
+    $width = isset($wdth[$name]) ? $wdth[$name] : null;
+    $italic_axis = !empty($weights[1]);
+    $weight_axis = count(array_unique(array_merge($weights[0], $weights[1]))) > 1 || !in_array(400, array_merge($weights[0], $weights[1]), true);
+    if (isset($metadata[$name]['wght'])) { $weight_axis = true; }
+    $axes = array();
+    if ($italic_axis) { $axes[] = 'ital'; }
+    if ($width) { $axes[] = 'wdth'; }
+    if ($weight_axis) { $axes[] = 'wght'; }
+    $family = 'family=' . urlencode($name);
+    if (!$axes) { return $family; }
+    $rows = array();
+    foreach ($weights as $italic => $values) {
+        if (!$values) { continue; }
+        $row = array();
+        if ($italic_axis) { $row[] = $italic; }
+        if ($width) { $row[] = $width[0] == $width[1] ? $width[0] : $width[0].'..'.$width[1]; }
+        if ($weight_axis) {
+            $min = min($values); $max = max($values);
+            if (isset($metadata[$name]['wght'])) {
+                list($axis_min, $axis_max) = $metadata[$name]['wght'];
+                // Use the axis boundaries for a known variable range; retain separate style ranges when they differ.
+                if ($min !== $max && (!$weights[0] || !$weights[1] || (min($weights[0]) === min($weights[1]) && max($weights[0]) === max($weights[1])))) {
+                    $min = $axis_min; $max = $axis_max;
+                } else {
+                    $min = max($axis_min, min($axis_max, $min));
+                    $max = max($axis_min, min($axis_max, $max));
+                }
+            }
+            $row[] = $min == $max ? $min : $min.'..'.$max;
         }
-    } else {
-        $axis = 'ital,wght@0,' . $min . '..' . $max;
-        if ( $has_italic ) {
-            $axis .= ';1,' . $min . '..' . $max;
-        }
+        $rows[] = implode(',', $row);
     }
+    return $family . ':' . implode(',', $axes) . '@' . implode(';', $rows);
+}
 
-    return 'family=' . $enc . ':' . $axis;
+function themify_get_variable_font_css2_params(): array {
+    themify_get_variable_fonts_axis_metadata();
+    $params = array();
+    foreach (array_keys(themify_get_variable_fonts_list()) as $name) {
+        $params[$name] = themify_get_variable_font_css2_param($name);
+    }
+    return $params;
 }
 
 /**
@@ -183,7 +203,8 @@ function themify_get_google_web_fonts_list() {
     $google_fonts_list = array(
         array( 'value' => '', 'name' => '' )
     );
-    foreach ( themify_get_variable_fonts_list() as $k => $variants ) {
+    $variable_fonts = themify_get_variable_fonts_list();
+    foreach ( $variable_fonts as $k => $variants ) {
         $google_fonts_list[] = array(
             'value' => $k,
             'name' => $k,
@@ -197,6 +218,7 @@ function themify_get_google_web_fonts_list() {
     );
     $fonts = themify_get_google_font_lists();
     foreach ( $fonts as $k=>$f ) {
+        if (isset($variable_fonts[$k])) { continue; }
         $google_fonts_list[] = array(
             'value' => $k,
             'name' => $k,

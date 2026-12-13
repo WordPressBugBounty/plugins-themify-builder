@@ -98,7 +98,7 @@ class Themify_Layout_Part extends WP_Widget {
                                 ));
 
                 foreach( $layouts as $layout ) {
-                    echo '<option value="' . $layout->post_name  . '"';
+                    echo '<option value="' . esc_attr( $layout->post_name )  . '"';
 
                     if ( $layout->post_name === $instance['layout_part'] ) echo ' selected="selected"';
 

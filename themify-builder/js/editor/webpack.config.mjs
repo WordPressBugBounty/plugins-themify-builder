@@ -106,6 +106,7 @@ const config= {
                         path.resolve(modulesDIr,'video.mjs'),
                         path.resolve(modulesDIr,'widget.mjs'),
                         path.resolve(modulesDIr,'widgetized.mjs'),
+                        path.resolve(modulesDIr,'gutenberg.mjs'),
                         path.resolve(modulesDIr, 'wrap_end.mjs')
                     ]
                 }

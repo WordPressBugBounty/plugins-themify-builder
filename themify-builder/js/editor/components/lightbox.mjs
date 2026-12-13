@@ -533,7 +533,7 @@
                     label = null,
                     callback = () => {
                 const finsih = () => {
-                    if (ul === null) {
+                    if (!ul?.isConnected || tabsWidth === 0) {
                         ul = this.el.querySelector('.tb_styling_tab_nav ul');
                         if (ul !== null) {
                             const li = ul.lastElementChild;
@@ -546,11 +546,13 @@
                         } else {
                             ul.style.flexDirection = 'row';
                         }
-                        const parentW = ul.parentNode.offsetWidth;
+                        const tools = ul.parentNode.querySelector('.tb_show_entered'),
+                            spacing = tools ? (parseFloat(getComputedStyle(ul.parentNode).columnGap) || 0) + (parseFloat(getComputedStyle(tools).marginInlineEnd) || 0) : 0,
+                            parentW = ul.parentNode.offsetWidth - (tools?.offsetWidth || 0) - spacing;
                         if (parentW <= tabsWidth || api.isDocked) {
                             ul.style.display = 'none';
                             const current = ul.tfClass('current')[0];
-                            if (label === null) {
+                            if (!label?.isConnected) {
                                 label = createElement('span',{class:'tb_ui_dropdown_label',tabindex:-1});
                                 ul.before(label);
                             }
@@ -811,7 +813,7 @@
 
     api.Forms = {
         _validators: new Map,
-        parseSettings(item, repeat) {
+        parseSettings(item, repeat, breakpoint = api.activeBreakPoint) {
             const cl = item.classList,
                     option_id = repeat ? item.dataset.inputId : item.id;
             if (!option_id) {
@@ -870,7 +872,7 @@
                         break;
                     }
                 }
-                if (input !== null && (api.activeBreakPoint === 'desktop' || !input.classList.contains('tb_responsive_disable'))) {
+                if (input !== null && (breakpoint === 'desktop' || !input.classList.contains('tb_responsive_disable'))) {
                     value = input.value;
                 }
             }
@@ -1015,7 +1017,7 @@
                         value = JSON.parse(value);
                     }
                 } 
-                else if (option_id === api.GS.key && api.activeBreakPoint !== 'desktop') {
+                else if (option_id === api.GS.key && breakpoint !== 'desktop') {
                     return false;
                 } 
                 else if (value !== '') {
@@ -1053,16 +1055,19 @@
                 v: value
             };
         },
-        serialize(id, empty, repeat) {
+        serialize(id, empty, repeat, stylingBreakpoint) {
             const result = {},
                 el = typeof id === 'string' ?api.LightBox.el.querySelector('#' + id):id;
             repeat??=false;
             if (el !== null) {
                 const options = el.tfClass((repeat ? 'tb_lb_option_child' : 'tb_lb_option'));
                 for (let i = options.length - 1; i > -1; --i) {
-                    let v = this.parseSettings(options[i], repeat);
+                    let v = this.parseSettings(options[i], repeat, stylingBreakpoint);
                     if (v !== false && v.id && (empty === true || v.v !== '')) {
-                        result[v.id] = v.v;
+                        const initial = stylingBreakpoint && el.tbStyleControls?.get(options[i]);
+                        if (!initial?.guarded || initial.edited || initial.value !== JSON.stringify(v.v)) {
+                            result[v.id] = v.v;
+                        }
                     }
                 }
             }

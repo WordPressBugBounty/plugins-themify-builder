@@ -142,6 +142,34 @@
                 after: "px",
               },
               {
+                id: "auto_fit",
+                type: "toggle_switch",
+                label: "autofit",
+                options: "simple",
+                help: "autofith",
+                binding: {
+                  checked: {
+                    show: "image_position",
+                  },
+                  not_checked: {
+                    hide: "image_position",
+                  },
+                },
+              },
+              {
+                id: "image_position",
+                type: "select",
+                label: "imgpos",
+                default: "center center",
+                options: {
+                  "center center": "imgpos_cc",
+                  "top center": "imgpos_tc",
+                  "bottom center": "imgpos_bc",
+                  "center left": "imgpos_cl",
+                  "center right": "imgpos_cr",
+                },
+              },
+              {
                 id: "title_image",
                 type: "text",
                 label: "imgt",
@@ -344,6 +372,12 @@
             if (settings.auto_fullwidth==='|' || settings.auto_fullwidth==='false') {
                 delete settings.auto_fullwidth;
             }
+            if (settings.auto_fit !== 'yes') {
+                delete settings.auto_fit;
+                delete settings.image_position;
+            } else if (!settings.image_position || settings.image_position === 'center center') {
+                delete settings.image_position;
+            }
             if (settings.appearance_image==='|' || settings.appearance_image==='false') {
                 delete settings.appearance_image;
             }
@@ -474,6 +508,18 @@
                     constructor=this.constructor;
             if (data.auto_fullwidth) {
                 classes.push('auto_fullwidth');
+            }
+            if (data.auto_fit === 'yes') {
+                classes.push('auto_fit');
+                const imgPos = {
+                    'top center': 'img_pos_tc',
+                    'bottom center': 'img_pos_bc',
+                    'center left': 'img_pos_cl',
+                    'center right': 'img_pos_cr'
+                }[data.image_position];
+                if (imgPos) {
+                    classes.push(imgPos);
+                }
             }
             if (data.caption_on_overlay === 'yes' && ('image-overlay' === imageStyle || 'image-full-overlay' === imageStyle)) {
                 classes.push('active-caption-hover');

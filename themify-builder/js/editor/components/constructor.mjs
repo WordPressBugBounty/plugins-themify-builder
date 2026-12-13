@@ -2169,7 +2169,7 @@ window.ThemifyConstructor = {
         const id = '#' + this.dataset.id,
                 li = this.parentNode,
                 p = li.parentNode,
-                tabs = p.parentNode,
+                tabs = p.parentNode.classList.contains('tb_styling_tab_bar') ? p.parentNode.parentNode : p.parentNode,
                 tabId = id.replace('#tb_options_', '');
 
         let container = tabs.querySelector(id);
@@ -2193,7 +2193,281 @@ window.ThemifyConstructor = {
         container.style.display = 'block';
         Themify.triggerEvent(container, 'tb_builder_tabsactive', {id: tabId});
         Themify.trigger('tb_builder_tabsactive', [tabId, container]);
+        const form = container.closest('#tb_options_styling');
+        if (form) {
+            const filtering = form.querySelector('.tb_show_entered [aria-pressed="true"]');
+            ThemifyConstructor._syncStylingTools(form, filtering ? 'filter' : undefined);
+        }
 
+    },
+    _stylingTools() {
+        const tools = createElement('', 'tb_show_entered'),
+            filter = createElement('button', {type: 'button', class: 'tb_tooltip', 'aria-pressed': 'false'}),
+            toggle = createElement('button', {type: 'button', class: 'tb_tooltip'}),
+            filterTip = createElement('span', ''),
+            toggleTip = createElement('span', '');
+        filterTip.textContent = i18n.show_entered_styles;
+        toggleTip.textContent = i18n.expand_all;
+        filter.setAttribute('aria-label', i18n.show_entered_styles);
+        toggle.setAttribute('aria-label', i18n.expand_all);
+        filter.append(api.Helper.getIcon('ti-pencil-alt'), filterTip);
+        toggle.append(api.Helper.getIcon('ti-split-v-alt'), toggleTip);
+        filter.tfOn(_CLICK_, () => {
+            const form = tools.closest('#tb_options_styling'),
+                enabled = filter.getAttribute('aria-pressed') !== 'true';
+            filter.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+            this._syncStylingTools(form, enabled ? 'filter' : undefined);
+        });
+        toggle.tfOn(_CLICK_, () => {
+            if (toggle.disabled || filter.getAttribute('aria-pressed') === 'true') {
+                return;
+            }
+            const form = tools.closest('#tb_options_styling');
+            this._syncStylingTools(form, toggle.dataset.action || 'expand');
+        });
+        tools.append(filter, toggle);
+        return tools;
+    },
+    _setStylingTip(el, text) {
+        el.removeAttribute('title');
+        el.setAttribute('aria-label', text);
+        const tip = el.querySelector(':scope > span');
+        if (tip) {
+            tip.textContent = text;
+        }
+    },
+    _setStyleSectionOpen(section, open) {
+        const content = section.nextElementSibling,
+            isGroup = content?.classList.contains('tb_field_group_content') === true;
+        if (section.dataset.done === undefined && section.parentNode.classList.contains('tb_expand_wrap')) {
+            if (!open) {
+                return;
+            }
+            Themify.triggerEvent(section, _CLICK_);
+        }
+        section.classList.toggle('tb_closed', !open);
+        if (!isGroup) {
+            return;
+        }
+        content.classList.toggle('tf_hide', !open);
+        content.style.display = open ? '' : 'none';
+        if (open) {
+            content.style.height = '';
+            content.style.overflow = '';
+        }
+    },
+    _ensureStylingRendered(form, applicable) {
+        const tried = new Set();
+        let guard = 0;
+        while (guard++ < 1000) {
+            const section = Array.from(form.querySelectorAll('.tb_expand_wrap > .tb_style_toggle')).find(el => el.dataset.done === undefined && el.classList.contains('tb_closed') && !tried.has(el) && applicable(el)),
+                tab = Array.from(form.querySelectorAll('.tb_tabs > .tb_tab')).find(el => el.childElementCount === 0 && el.dataset.tbBuilt === undefined && !tried.has(el) && applicable(el));
+            if (section) {
+                tried.add(section);
+                Themify.triggerEvent(section, _CLICK_);
+            } else if (tab) {
+                tried.add(tab);
+                tab.dataset.tbBuilt = '1';
+                Themify.triggerEvent(tab, 'tb_builder_tabsactive');
+            } else {
+                break;
+            }
+        }
+    },
+    _expandEnteredSections(form, entered) {
+        const state = form.tbStyleRestore;
+        for (const section of form.querySelectorAll('.tb_style_toggle')) {
+            const content = section.nextElementSibling,
+                hasValues = !!(content && entered.has(content)),
+                originallyOpen = !!(state && state.known.has(section) && !state.closed.has(section));
+            this._setStyleSectionOpen(section, hasValues || originallyOpen);
+        }
+    },
+    _markEnteredTabs(form) {
+        for (const tabs of form.querySelectorAll('.tb_tabs')) {
+            for (const panel of Array.from(tabs.children).filter(el => el.classList.contains('tb_tab'))) {
+                let label = panel.querySelector(':scope > .tb_style_tab_label');
+                if (panel.classList.contains('tb_style_filtered')) {
+                    label?.remove();
+                    continue;
+                }
+                const link = panel.id ? tabs.querySelector('[data-id="' + CSS.escape(panel.id) + '"]') : null,
+                    text = link?.textContent.trim() || '';
+                if (text === '') {
+                    label?.remove();
+                    continue;
+                }
+                if (!label) {
+                    label = createElement('', 'tb_style_tab_label');
+                    panel.prepend(label);
+                }
+                label.textContent = text;
+            }
+        }
+    },
+    _placeStyleSwitcher(form, intoBar) {
+        const header = form.querySelector(':scope > .tb_styling_tab_header'),
+            switcher = form.querySelector('.tb_lightbox_switcher');
+        if (!header || !switcher) {
+            return;
+        }
+        if (intoBar) {
+            const bar = form.querySelector(':scope > .tb_styling_tab_bar, :scope > .tb_tabs > .tb_styling_tab_bar');
+            if (bar && switcher.parentNode !== bar) {
+                bar.insertBefore(switcher, bar.querySelector(':scope > .tb_show_entered'));
+            }
+            return;
+        }
+        if (switcher.parentNode !== header) {
+            header.prepend(switcher);
+        }
+    },
+    _clearEnteredStyles(form) {
+        this._placeStyleSwitcher(form, false);
+        form.classList.remove('tb_style_entered');
+        for (const label of Array.from(form.querySelectorAll('.tb_style_tab_label'))) {
+            label.remove();
+        }
+        for (const el of Array.from(form.tfClass('tb_style_filtered'))) {
+            el.classList.remove('tb_style_filtered');
+        }
+    },
+    _restoreStyleSections(form) {
+        const state = form.tbStyleRestore;
+        if (!state) {
+            return;
+        }
+        for (const section of form.querySelectorAll('.tb_style_toggle')) {
+            const shouldClose = !state.known.has(section) || state.closed.has(section);
+            this._setStyleSectionOpen(section, !shouldClose);
+        }
+        form.tbStyleRestore = null;
+    },
+    _trackStylingEdit(form, e) {
+        const option = e.target.closest('.tb_lb_option'),
+            initial = option && form.tbStyleControls?.get(option);
+        if (initial?.guarded && !initial.edited && initial.breakpoint === api.activeBreakPoint) {
+            const value = api.Forms.parseSettings(option);
+            if (value !== false && ((e.isTrusted && e.type !== 'keyup') || initial.value !== JSON.stringify(value.v))) {
+                initial.edited = true;
+            }
+        }
+    },
+    _syncStylingTools(form, action, breakpointChanged) {
+        const tools = form?.querySelector('.tb_show_entered');
+        if (!tools) {
+            return;
+        }
+        const [filter, toggle] = tools.children,
+            filtering = filter.getAttribute('aria-pressed') === 'true',
+            options = form.tfClass('tb_lb_option'),
+            controls = form.tbStyleControls ??= new WeakMap(),
+            bp = api.activeBreakPoint,
+            topTabs = form.querySelector(':scope > .tb_tabs'),
+            panel = (topTabs && Array.from(topTabs.children).find(el => el.classList.contains('tb_tab') && el.style.display === 'block')) || form,
+            saved = (bp === 'desktop' ? this.values : this.values['breakpoint_' + bp]) || {},
+            remember = guarded => {
+                for (const option of options) {
+                    const previous = controls.get(option);
+                    if (!previous || breakpointChanged) {
+                        const value = api.Forms.parseSettings(option);
+                        if (value !== false) {
+                            controls.set(option, {value: JSON.stringify(value.v), guarded: previous?.guarded || guarded, breakpoint: bp});
+                        }
+                    }
+                }
+            },
+            applicable = el => !el.closest('._tb_hide_binding' + (bp !== 'desktop' ? ',.tb_responsive_disable' : '')),
+            sections = allTabs => Array.from(panel.tfClass('tb_style_toggle')).filter(el => {
+                if (!applicable(el)) {
+                    return false;
+                }
+                if (!allTabs) {
+                    for (let tab = el.closest('.tb_tab'); tab && tab !== panel; tab = tab.parentNode.closest('.tb_tab')) {
+                        if (getComputedStyle(tab).display === 'none') {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            });
+        remember(false);
+        if (!filtering) {
+            this._clearEnteredStyles(form);
+            this._restoreStyleSections(form);
+        }
+        let rendered = false;
+        if ((action === 'collapse' || action === 'expand') && !filtering) {
+            const targets = () => sections(false).filter(section => !section.closest('.tb_style_filtered'));
+            if (action === 'collapse') {
+                for (const section of targets().reverse()) {
+                    if (!section.classList.contains('tb_closed')) {
+                        Themify.triggerEvent(section, _CLICK_);
+                    }
+                }
+            } else {
+                const opened = new Set();
+                while (true) {
+                    const section = targets().find(el => el.classList.contains('tb_closed') && !opened.has(el));
+                    if (!section) {
+                        break;
+                    }
+                    opened.add(section);
+                    Themify.triggerEvent(section, _CLICK_);
+                }
+            }
+            rendered = true;
+        }
+        if (filtering) {
+            if (!form.tbStyleRestore) {
+                const toggles = Array.from(form.querySelectorAll('.tb_style_toggle'));
+                form.tbStyleRestore = {
+                    known: new Set(toggles),
+                    closed: new Set(toggles.filter(el => el.classList.contains('tb_closed')))
+                };
+            }
+            this._ensureStylingRendered(form, applicable);
+            rendered = true;
+        }
+        if (rendered) {
+            remember(true);
+        }
+        if (filtering) {
+            const entered = new Set(),
+                hasValue = value => value != null && value !== false && (typeof value === 'object'
+                    ? Object.values(value).some(hasValue)
+                    : String(value).trim() !== '');
+            for (const option of options) {
+                const entry = api.Forms.parseSettings(option);
+                if (entry === false || entry.id.endsWith('_unit') || !applicable(option)) {
+                    continue;
+                }
+                const initial = controls.get(option),
+                    value = !option.classList.contains('tf_sv_hidden') && !initial?.edited && initial?.value === JSON.stringify(entry.v) ? saved[entry.id] : entry.v;
+                if (hasValue(value)) {
+                    for (let el = option; el !== form; el = el.parentNode) {
+                        entered.add(el);
+                    }
+                }
+            }
+            for (const el of form.querySelectorAll('.tb_field, .tb_expand_wrap, .tb_field_group_acc, .tb_tab')) {
+                el.classList.toggle('tb_style_filtered', !entered.has(el));
+            }
+            this._placeStyleSwitcher(form, true);
+            form.classList.add('tb_style_entered');
+            this._markEnteredTabs(form);
+            if (action === 'filter' || breakpointChanged) {
+                this._expandEnteredSections(form, entered);
+            }
+            toggle.disabled = true;
+            return;
+        }
+        const visible = sections().filter(section => !section.closest('.tb_style_filtered')),
+            expanded = visible.length > 0 && visible.every(section => !section.classList.contains('tb_closed')),
+            label = expanded ? i18n.collapse_all : i18n.expand_all;
+        toggle.disabled = visible.length === 0;
+        toggle.dataset.action = expanded ? 'collapse' : 'expand';
+        this._setStylingTip(toggle, label);
     },
     run(options) {
         let defaultTab,
@@ -2243,6 +2517,14 @@ window.ThemifyConstructor = {
             }
             // generate html output from the options
             fr.appendChild(_this.create(options));
+            if (index === 'styling' && options?.type !== 'tabs') {
+                const header = fr.querySelector('.tb_styling_tab_header') || api.LightBox.el.tfClass('tb_styling_tab_header')[0];
+                if (header && !header.parentNode.querySelector('.tb_styling_tab_bar')) {
+                    const bar = createElement('', 'tb_styling_tab_bar');
+                    bar.appendChild(_this._stylingTools());
+                    header.after(bar);
+                }
+            }
             if (index === 'setting') {
                 _this.afterRun.push(() => {
                     _this._openSingleFieldGroupAcc();
@@ -2314,6 +2596,16 @@ window.ThemifyConstructor = {
                 wrapper.dataset.done = true;
             }
             wrapper.tfOn('tb_builder_tabsactive', tabSwitch, {passive: true});
+            if (k === 'styling') {
+                wrapper.tfOn('input change keyup themify_builder_color_picker_change themify_builder_gradient_change', e => {
+                    _this?._trackStylingEdit(wrapper, e);
+                }, {capture: true, passive: true});
+                wrapper.tfOn(_CLICK_ + ' change focusout', e => {
+                    if ((e.type !== _CLICK_ || e.isTrusted) && e.target.closest('.tb_field, .tb_style_toggle')) {
+                        setTimeout(() => _this?._syncStylingTools(wrapper), 0);
+                    }
+                }, {capture: true, passive: true});
+            }
             a.tfOn(_CLICK_, _this.switchTabs, {passive: true});
             container.appendChild(wrapper);
             li.appendChild(a);
@@ -2346,6 +2638,7 @@ window.ThemifyConstructor = {
         setTimeout(() => {
             _this._setUpEditors();
             _this.callbacks();
+            _this._syncStylingTools(api.LightBox.el.querySelector('#tb_options_styling'));
             Themify.trigger('tb_editing_' + _this.type + '_' + _this.clicked, api.LightBox.el);
             /**
              * self.type is the module slug, trigger a separate event for all modules regardless of their slug
@@ -2515,9 +2808,10 @@ window.ThemifyConstructor = {
             disabled_options[j].disabled = 'desktop' !== breakpoint;
         }
         this.clicked = old_tab;
+        this._syncStylingTools(stylingForm, undefined, true);
     },
     setStylingValues(breakpoint) {
-        const data = api.Forms.serialize('tb_options_styling', true),
+        const data = api.Forms.serialize('tb_options_styling', true, false, breakpoint),
                 isDesktop = breakpoint === 'desktop';
         if (isDesktop === false && this.values['breakpoint_' + breakpoint] === undefined) {
             this.values['breakpoint_' + breakpoint] = {};
@@ -2673,7 +2967,10 @@ window.ThemifyConstructor = {
                     }
                 }
                 container.removeAttribute('data-done');
+                this.tabs.styleClicked = false;
                 Themify.triggerEvent(container, 'tb_builder_tabsactive', {id: tabId});
+                Themify.trigger('tb_builder_tabsactive', [tabId, container]);
+                this._syncStylingTools(container);
             }
         }
     },
@@ -2869,9 +3166,11 @@ window.ThemifyConstructor = {
                 nav.appendChild(li);
                 tabs_container.appendChild(div);
             }
-            if (stickyWraper !== null && self._options?.styling?.options?.type==='tabs') {
-                stickyWraper.appendChild(nav);
-                tabs.appendChild(stickyWraper);
+            if (isStylingTab && self._options?.styling?.options === data) {
+                const bar = stickyWraper || createElement();
+                bar.classList.add('tb_styling_tab_bar');
+                bar.append(nav, self._stylingTools());
+                tabs.appendChild(bar);
             } else {
                 tabs.appendChild(nav);
             }
@@ -7167,6 +7466,143 @@ window.ThemifyConstructor = {
             this.toggleAddLink(root, dataField, self);
             api.liveStylingInstance?.refreshCompositeAdditionalBackgrounds?.(root);
         },
+        _sort(el, wrap, hidden, self) {
+            el.tfOn('pointerdown', function (e) {
+                if (e.button === 0 && e.target.classList.contains('tb_bg_extra_layer_head')) {
+                    e.stopImmediatePropagation();
+                    let timer,
+                            timeout,
+                            theLast,
+                            dir,
+                            toggleCollapse,
+                            prevY = e.clientY,
+                            holder,
+                            holderHeight,
+                            scrollbar,
+                            doc = this.ownerDocument,
+                            item = e.target.closest('.tb_bg_extra_layer'),
+                            index,
+                            viewMin,
+                            viewMax,
+                            parentHeight,
+                            isWorking = false,
+                            parentNode;
+                    const scrollDrag = y => {
+                        if (!scrollbar) {
+                            return;
+                        }
+                        if (y >= viewMax || y <= viewMin) {
+                            if (isWorking === false) {
+                                isWorking = true;
+                                const k = ~~(viewMax / 10);
+                                scrollbar.scrollTop += y <= viewMin ? (-1) * k : k;
+                                clearTimeout(timeout);
+                                timeout = setTimeout(() => {
+                                    requestAnimationFrame(() => {
+                                        if (isWorking) {
+                                            isWorking = false;
+                                            scrollDrag(y);
+                                        }
+                                    });
+                                }, k * 2);
+                            }
+                        } else {
+                            clearTimeout(timeout);
+                            isWorking = false;
+                        }
+                    },
+                            move = e => {
+                                e.stopImmediatePropagation();
+                                timer = requestAnimationFrame(() => {
+                                    if (!doc) {
+                                        return;
+                                    }
+                                    const {clientX:x,clientY:y} = e,
+                                            moveTo = e.type === 'mousemove' ? e.target : doc.elementFromPoint(x, y),
+                                            clientY = y - holderHeight - parentNode.getBoundingClientRect().top;
+                                    if (clientY > 0 && clientY < parentHeight) {
+                                        holder.style.transform = 'translateY(' + clientY + 'px)';
+                                        scrollDrag(y);
+                                        if (y >= viewMax || y <= viewMin) {
+                                            return;
+                                        }
+                                        if (moveTo !== item && moveTo?.classList.contains('tb_bg_extra_layer')) {
+                                            const side = y > prevY ? 'bottom' : 'top';
+                                            if (dir !== side || theLast !== moveTo) {
+                                                side === 'bottom' ? moveTo.after(item) : moveTo.before(item);
+                                            }
+                                            theLast = moveTo;
+                                            dir = side;
+                                        }
+                                        prevY = y;
+                                    } else {
+                                        scrollDrag(y);
+                                    }
+                                });
+                            },
+                            start = () => {
+                                topBodyCl.add('tb_start_animate', 'tb_move_drag');
+                                parentNode = item.parentNode;
+                                parentNode.classList.add('tb_sort_start');
+                                index = Themify.convert(parentNode.children).indexOf(item);
+                                const body = item.tfClass('tb_bg_layer_body')[0];
+                                if (body) {
+                                    body.style.display = 'none';
+                                    toggleCollapse = true;
+                                }
+                                holder = item.cloneNode(true);
+                                holder.tfClass('tb_bg_layer_body')[0]?.remove();
+                                const named = holder.querySelectorAll('[name],[id]');
+                                for (let i = named.length - 1; i > -1; --i) {
+                                    named[i].removeAttribute('name');
+                                    named[i].removeAttribute('id');
+                                }
+                                scrollbar = item.closest('.tf_scrollbar');
+                                holder.className += ' tb_sort_handler';
+                                item.classList.add('tb_current_sort');
+                                item.after(holder);
+                                holderHeight = holder.getBoundingClientRect().height / 2;
+                                parentHeight = parentNode.offsetHeight;
+                                const box = scrollbar.getBoundingClientRect();
+                                viewMin = box.top;
+                                viewMax = box.bottom - 40;
+                            },
+                            up = function (e) {
+                                this.tfOff('pointermove', start, {passive: true, once: true})
+                                        .tfOff('pointermove', move, {passive: true})
+                                        .tfOff('lostpointercapture pointerup', up, {passive: true, once: true});
+                                if (parentNode) {
+                                    e.stopImmediatePropagation();
+                                    cancelAnimationFrame(timer);
+                                    clearTimeout(timeout);
+                                    holder?.remove();
+                                    item.classList.remove('tb_current_sort');
+                                    if (toggleCollapse) {
+                                        const body = item.tfClass('tb_bg_layer_body')[0];
+                                        if (body) {
+                                            body.style.display = '';
+                                        }
+                                    }
+                                    const newIndex = Themify.convert(parentNode.children).indexOf(item);
+                                    requestAnimationFrame(() => {
+                                        if (index !== newIndex) {
+                                            self.additional_backgrounds.syncHidden(wrap, hidden);
+                                            api.liveStylingInstance?.refreshCompositeAdditionalBackgrounds?.(wrap);
+                                        }
+                                        parentNode.classList.remove('tb_sort_start');
+                                        parentNode = null;
+                                    });
+                                }
+                                topBodyCl.remove('tb_start_animate', 'tb_move_drag');
+                                theLast = holder = toggleCollapse = dir = index = prevY = scrollbar = doc = parentHeight = holderHeight = isWorking = viewMin = viewMax = item = timer = timeout = null;
+                            };
+                    this.tfOn('lostpointercapture pointerup', up, {passive: true, once: true})
+                            .tfOn('pointermove', start, {passive: true, once: true})
+                            .tfOn('pointermove', move, {passive: true})
+                            .setPointerCapture(e.pointerId);
+                }
+            }, {passive: true});
+        },
         render(data, self) {
             const wrap = createElement('', 'tb_multi_bg tf_w tf_rel'),
                     addLink = createElement('a', {href: '#', class: 'tb_bg_add_background'}, i18n.add_additional_bg || '+ Add background'),
@@ -7182,6 +7618,7 @@ window.ThemifyConstructor = {
                 wrap.dataset.tbBgLayerScope = data.layer_scope;
             }
             wrap.append(layersWrap, addLink, hidden);
+            this._sort(layersWrap, wrap, hidden, self);
             addLink.tfOn(_CLICK_, e => {
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -8389,17 +8826,13 @@ window.ThemifyConstructor = {
             this._fillFontWeights(weight, self, variants, value, type);
         },
         _getVariableFontCss2Param(name) {
-            const enc = name.split(' ').join('+'),
-                wdth = themifyBuilder.var_fonts_wdth?.[name],
-                wdthMin = wdth?.[0] ?? 75,
-                wdthMax = wdth?.[1] ?? 125;
-            return 'family=' + enc + ':ital,wdth,wght@0,' + wdthMin + '..' + wdthMax + ',100..900;1,' + wdthMin + '..' + wdthMax + ',100..900';
+            return themifyBuilder.var_fonts_css2?.[name] || 'family=' + encodeURIComponent(name);
         },
         _loadVariableGoogleFonts(families, isFrontend) {
             if (!families.length) {
                 return;
             }
-            const url = window.location.protocol + '//fonts.googleapis.com/css2?' + families.map(f => this._getVariableFontCss2Param(f)).join('&') + '&display=swap';
+            const url = themifyBuilder.localGoogleFontsUrl ? themifyBuilder.localGoogleFontsUrl + '&fonts=' + encodeURIComponent(families.join('|')) + '&tf_ext=.css' : window.location.protocol + '//fonts.googleapis.com/css2?' + families.map(f => this._getVariableFontCss2Param(f)).join('&') + '&display=swap';
             Themify.loadCss(url, null, false);
             if (isFrontend) {
                 topThemify.loadCss(url, null, false);
@@ -8442,7 +8875,7 @@ window.ThemifyConstructor = {
                 this._loadVariableGoogleFonts(result.googleVar, isFrontend);
             }
             if (result.google.length > 0) {
-                const url = window.location.protocol + '//fonts.googleapis.com/css?family=' + encodeURI(result.google.join('|')) + '&display=swap';
+                const url = themifyBuilder.localGoogleFontsUrl ? themifyBuilder.localGoogleFontsUrl + '&fonts=' + encodeURIComponent(result.google.map(f => f.replace(/:latin,latin-ext$/, '')).join('|')) + '&tf_ext=.css' : window.location.protocol + '//fonts.googleapis.com/css?family=' + encodeURI(result.google.join('|')) + '&display=swap';
                 Themify.loadCss(url, null, false);
                 if (isFrontend) {
                     topThemify.loadCss(url, null, false);
@@ -8519,7 +8952,7 @@ window.ThemifyConstructor = {
                                         if (type && type !== 'webfont') {
                                             let url = '';
                                             if ('google' === type) {
-                                                url = _this.isVariableFont(value)
+                                                url = themifyBuilder.localGoogleFontsUrl ? themifyBuilder.localGoogleFontsUrl + '&fonts=' + encodeURIComponent(value) + '&tf_ext=.css' : _this.isVariableFont(value)
                                                     ? window.location.protocol + '//fonts.googleapis.com/css2?' + _this._getVariableFontCss2Param(value) + '&display=swap'
                                                     : window.location.protocol + '//fonts.googleapis.com/css?family=' + encodeURI(value) + '&display=swap';
                                             } else if ('cf' === type) {

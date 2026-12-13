@@ -71,6 +71,14 @@ final class Themify_Builder_Stylesheet {
                 self::$generateStyles[$post_id] = true;
                 $post_data = ThemifyBuilder_Data_Manager::get_data($post_id);
                 if (!empty($post_data)) {
+                    if (Themify_Local_Google_Fonts::enabled()) {
+                        Themify_Enqueue_Assets::addGoogleFont(array_merge(self::getFonts($post_id), Themify_Local_Google_Fonts::collect_builder_fonts($post_data)));
+                        foreach (Themify_Global_Styles::used_global_styles($post_id) as $gs) {
+                            if (!empty($gs['id'])) {
+                                Themify_Enqueue_Assets::addGoogleFont(Themify_Local_Google_Fonts::collect_builder_fonts(ThemifyBuilder_Data_Manager::get_data((int) $gs['id'])));
+                            }
+                        }
+                    }
                     static $strucutre = null;
                     if ($strucutre === null) {
                         $strucutre = true;
@@ -97,6 +105,8 @@ final class Themify_Builder_Stylesheet {
                             'nonce' => wp_create_nonce('tf_nonce'),
                             'ajaxurl' => admin_url('admin-ajax.php'),
                             'google' => themify_get_google_web_fonts_list(),
+                            'localGoogleFonts' => Themify_Local_Google_Fonts::enabled(),
+                            'localGoogleFontsUrl' => Themify_Local_Google_Fonts::preview_url(),
                             'var_fonts' => array_keys( themify_get_variable_fonts_list() ),
                             'cf' => Themify_Custom_Fonts::get_list(),
                             'cf_api_url' => Themify_Custom_Fonts::$api_url

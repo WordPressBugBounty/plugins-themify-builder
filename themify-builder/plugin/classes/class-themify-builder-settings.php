@@ -71,6 +71,11 @@ if (!class_exists('Themify_Builder_Options',false)) :
                         $data = array();
                     }
                     if ($success === true) {
+                        if (($data['setting-gf'] ?? '') !== ($exist_data['setting-gf'] ?? '')) {
+                            Themify_Storage::deleteByPrefix('tf_fg_css_');
+                            Themify_Local_Google_Fonts::clear_status();
+                            Themify_Local_Google_Fonts::purge_pages(true);
+                        }
                         Themify_Enqueue_Assets::rewrite_htaccess(empty($data['performance-cache_gzip']), empty($data['performance-webp']), empty($data['performance-cache_browser']));
                         foreach (array('tablet_landscape', 'tablet', 'mobile') as $breakpoint) {
                             if (isset($data["builder_responsive_design_{$breakpoint}"], $exist_data["builder_responsive_design_{$breakpoint}"]) && $data["builder_responsive_design_{$breakpoint}"] !== $exist_data["builder_responsive_design_{$breakpoint}"]) {
@@ -119,6 +124,7 @@ if (!class_exists('Themify_Builder_Options',false)) :
                 );
             }
             foreach ($modules as $k => $m) {
+                if ($k === 'gutenberg') { continue; }
                 $name= is_string($m)?$m::get_module_name():$m->get_name();
                 $disableModules[] = array(
                     'label' => sprintf(__('"%s" module', 'themify'), $name),
@@ -185,6 +191,13 @@ if (!class_exists('Themify_Builder_Options',false)) :
                     'id' => 'builder_disable_shortcuts',
                     'opp' => 1,
                     'help' => __('Builder shortcuts (eg. disable shortcut like Cmd+S = save)', 'themify'),
+                ),
+                array(
+                    'label' => __('Gutenberg Blocks', 'themify'),
+                    'type' => 'toggle',
+                    'id' => 'builder_disable_gutenberg_blocks',
+                    'opp' => 1,
+                    'help' => __('Disable Gutenberg Blocks in the Builder. Existing blocks will continue to display.', 'themify'),
                 ),
                 array(
                     'label' => __('WordPress Classic Editor', 'themify'),

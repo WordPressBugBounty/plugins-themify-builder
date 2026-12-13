@@ -48,6 +48,66 @@ class Themify_Builder_WPML_Integration {
 		add_action( 'themify_builder_save_data', [ __CLASS__, 'mark_wpml_translations_needing_update_on_save' ], 35, 1 );
 		add_action( 'wpml_pb_translations_auto_updated', [ __CLASS__, 'sync_styling_after_wpml_auto_update' ], 20, 1 );
 		add_filter( 'wpml_tm_translation_job_data', [ __CLASS__, 'strip_builder_static_from_translation_job' ], 10, 1 );
+		add_filter( 'wpml_tm_translation_job_data', [ __CLASS__, 'exclude_raw_builder_meta_from_job' ], 99, 1 );
+	}
+
+	/** Builder JSON is structural data; only its registered package strings are translatable. */
+	public static function exclude_raw_builder_meta_from_job( $package ) {
+		if ( is_array( $package ) && isset( $package['contents'] ) && is_array( $package['contents'] ) ) {
+			foreach ( array_keys( $package['contents'] ) as $key ) {
+				if ( preg_match( '/^field-_themify_builder_settings(?:_json)?-\d+(?:-|$)/D', (string) $key ) ) {
+					unset( $package['contents'][ $key ] );
+				}
+			}
+		}
+		return $package;
+	}
+
+	/** Only user-facing Search & Filter text belongs in the string package. */
+	public static function is_search_filter_setting( string $key ): bool {
+		return $key === 'search_filter' || strpos( $key, 'search_filter_' ) === 0;
+	}
+
+	public static function is_search_filter_text( string $key ): bool {
+		return in_array( $key, [ 'search_filter_submit_text', 'search_filter_collapse_text' ], true )
+			|| preg_match( '/^search_filter_fields::[^:]+::val\.label$/D', $key ) === 1;
+	}
+
+	/** Rebuild filter configuration from source, retaining labels by sortable-field ID. */
+	private static function sync_search_filter_settings( array $src, array $tgt ): array {
+		$original_target = $tgt;
+		foreach ( array_keys( $tgt ) as $key ) {
+			if ( self::is_search_filter_setting( (string) $key ) && ! in_array( $key, [ 'search_filter_submit_text', 'search_filter_collapse_text' ], true ) && ( ! array_key_exists( $key, $src ) || self::is_search_filter_text( (string) $key ) ) ) {
+				unset( $tgt[ $key ] );
+			}
+		}
+		foreach ( $src as $key => $value ) {
+			if ( ! self::is_search_filter_setting( (string) $key ) || self::is_search_filter_text( (string) $key ) ) {
+				continue;
+			}
+			$tgt[ $key ] = $value;
+		}
+		if ( ! isset( $src['search_filter_fields'] ) || ! is_array( $src['search_filter_fields'] ) ) {
+			return $tgt;
+		}
+		$labels = [];
+		$duplicates = [];
+		foreach ( (array) ( $original_target['search_filter_fields'] ?? [] ) as $row ) {
+			if ( ! is_array( $row ) || ! isset( $row['id'], $row['val']['label'] ) || ! is_string( $row['id'] ) || $row['id'] === '' || ! is_string( $row['val']['label'] ) ) {
+				continue;
+			}
+			$id = $row['id'];
+			if ( isset( $labels[ $id ] ) ) {
+				$duplicates[ $id ] = true;
+			}
+			$labels[ $id ] = $row['val']['label'];
+		}
+		foreach ( $src['search_filter_fields'] as $index => $row ) {
+			if ( is_array( $row ) && isset( $row['id'], $row['val'] ) && is_string( $row['id'] ) && is_array( $row['val'] ) && isset( $labels[ $row['id'] ] ) && ! isset( $duplicates[ $row['id'] ] ) ) {
+				$tgt['search_filter_fields'][ $index ]['val']['label'] = $labels[ $row['id'] ];
+			}
+		}
+		return $tgt;
 	}
 
 	/**
@@ -888,6 +948,16 @@ class Themify_Builder_WPML_Integration {
 				: self::merge_wpml_module_settings( $src_mod, $tgt_mod );
 		}
 
+		if ( isset( $merged['mod_settings'] ) && is_array( $merged['mod_settings'] ) ) {
+			$filter_target = $merged['mod_settings'];
+			if ( isset( $tgt_mod['mod_settings']['search_filter_fields'] ) ) {
+				$filter_target['search_filter_fields'] = $tgt_mod['mod_settings']['search_filter_fields'];
+			} else {
+				unset( $filter_target['search_filter_fields'] );
+			}
+			$merged['mod_settings'] = self::sync_search_filter_settings( $src_mod['mod_settings'] ?? [], $filter_target );
+		}
+
 		if ( $preserved ) {
 			$merged = apply_filters( 'themify_builder_wpml_preserved_module', $merged, $src_mod, $tgt_mod );
 		}
@@ -1386,7 +1456,9 @@ class Themify_Builder_WPML_Integration {
 		foreach ( array_keys( $protected ) as $field_id ) {
 			if ( str_contains( $field_id, '::' ) ) {
 				list( $rep_key, $idx, $sub_key ) = explode( '::', $field_id, 3 );
-				if ( isset( $out[ $rep_key ][ $idx ][ $sub_key ] ) ) {
+				if ( $rep_key === 'search_filter_fields' && $sub_key === 'val.label' && isset( $out[ $rep_key ][ $idx ]['val']['label'] ) ) {
+					$out[ $rep_key ][ $idx ]['val']['label'] = '';
+				} elseif ( isset( $out[ $rep_key ][ $idx ][ $sub_key ] ) ) {
 					$out[ $rep_key ][ $idx ][ $sub_key ] = '';
 				}
 				continue;
@@ -1680,6 +1752,10 @@ class Themify_Builder_WPML_Integration {
 		$src_eid      = $src_mod['element_id'] ?? '';
 		$mod_name     = $out['mod_name'] ?? '';
 		$translations = ( $src_eid !== '' && isset( self::$translations[ $src_eid ] ) ) ? self::$translations[ $src_eid ] : [];
+
+		if ( isset( $src_mod['mod_settings'], $out['mod_settings'] ) && is_array( $src_mod['mod_settings'] ) && is_array( $out['mod_settings'] ) ) {
+			$out['mod_settings'] = self::sync_search_filter_settings( $src_mod['mod_settings'], $out['mod_settings'] );
+		}
 
 		if ( $mod_name !== '' && ( ! empty( $translations ) || in_array( $mod_name, [ 'tab', 'accordion', 'toggle' ], true ) ) ) {
 			$module = self::get_module( $mod_name );
@@ -1976,6 +2052,9 @@ class Themify_Builder_WPML_Integration {
 	private static function register( $translatable_fields, $element_id ) {
 		if ( ! empty( $translatable_fields ) ) {
 			foreach ( $translatable_fields as $field ) {
+				if ( self::is_search_filter_setting( $field['id'] ) && ! self::is_search_filter_text( $field['id'] ) ) {
+					continue;
+				}
 				do_action(
 					'wpml_register_string',
 					$field['value'],

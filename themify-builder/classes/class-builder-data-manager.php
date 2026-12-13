@@ -207,6 +207,51 @@ class ThemifyBuilder_Data_Manager {
      * @param string|array $custom_js Optional custom JS, or save_options array for backward compatibility.
      * @param array $save_options Optional. `silent` skips meta hooks, post_modified, and themify_builder_save_data.
      */
+    /**
+     * Store page-level Custom CSS/JS for an imported post, with the same rules as save_data():
+     * JS requires themify_builder_can_edit_custom_js() and is sanitized; null leaves a value unchanged.
+     *
+     * @return array Keys that were stored and keys that were skipped.
+     */
+    public static function save_custom_code( int $post_id, ?string $custom_css = null, ?string $custom_js = null ): array {
+        $result = array( 'saved' => array(), 'skipped' => array() );
+        if ( $post_id <= 0 || ! \current_user_can( 'edit_post', $post_id ) ) {
+            if ( $custom_css !== null ) {
+                $result['skipped'][] = 'custom_css';
+            }
+            if ( $custom_js !== null ) {
+                $result['skipped'][] = 'custom_js';
+            }
+            return $result;
+        }
+        if ( $custom_css !== null ) {
+            if ( $custom_css !== '' ) {
+                \update_metadata( 'post', $post_id, 'tbp_custom_css', \wp_slash( $custom_css ) );
+            } else {
+                \delete_metadata( 'post', $post_id, 'tbp_custom_css' );
+            }
+            $result['saved'][] = 'custom_css';
+            \do_action( 'themify_builder_custom_css_updated', $post_id, 'import' );
+        }
+        if ( $custom_js !== null ) {
+            if ( ! \themify_builder_can_edit_custom_js( $post_id ) ) {
+                $result['skipped'][] = 'custom_js';
+            } else {
+                $custom_js = \themify_sanitize_builder_custom_js( $custom_js );
+                if ( $custom_js !== '' ) {
+                    \update_metadata( 'post', $post_id, 'tbp_custom_js', \wp_slash( $custom_js ) );
+                    \update_metadata( 'post', $post_id, '_tbp_custom_js_trusted', '1' );
+                } else {
+                    \delete_metadata( 'post', $post_id, 'tbp_custom_js' );
+                    \delete_metadata( 'post', $post_id, '_tbp_custom_js_trusted' );
+                }
+                $result['saved'][] = 'custom_js';
+                \do_action( 'themify_builder_custom_js_updated', $post_id, 'import' );
+            }
+        }
+        return $result;
+    }
+
     public static function save_data($builder_data, $post_id, string $action = 'frontend',$custom_css=null, $custom_js=null, array $save_options = []):array {
         /* save the data in json format */
         global $wpdb;
@@ -364,6 +409,13 @@ class ThemifyBuilder_Data_Manager {
                 if ( $k === 'mod_settings' && isset( $arr['mod_name'] ) && is_string( $arr['mod_name'] ) ) {
                     $v = self::sanitize_mod_settings( $arr['mod_name'], $v );
                     $arr[ $k ] = $v;
+                    if ($arr['mod_name'] === 'gutenberg' && array_key_exists('block_content', $v)) {
+                        $content = Themify_Builder_Blocks::sanitize($v['block_content'], $kses_filter);
+                        unset($v['block_content']);
+                        $arr[$k] = self::json_escape($v, $kses_filter);
+                        $arr[$k]['block_content'] = $content;
+                        continue;
+                    }
                 }
                 if ($k === 'table_content' && isset($v['head'], $v['body'])) {
                     $arr[$k] = self::json_escape_table_content($v, $kses_filter);

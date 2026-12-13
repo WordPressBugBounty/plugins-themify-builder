@@ -10,6 +10,7 @@ class Themify_Builder_Active{
         
         private static function run():void{
             if (Themify_Builder_Model::is_front_builder_activate()) {
+                Themify_Enqueue_Assets::enable_builder_asset_versions();
                 // load module panel frontend
                 add_action('wp_footer', array(__CLASS__, 'load_javascript_template_front'), 1);
                 add_filter('show_admin_bar', '__return_false'); // Custom CSS
@@ -29,6 +30,9 @@ class Themify_Builder_Active{
                 $is_ajax=themify_is_ajax();
                 // Ajax Actions
                 if ($is_ajax===true) {
+                    if (isset($_REQUEST['action']) && in_array($_REQUEST['action'], array('tb_load_editor', 'tb_load_module_partial', 'tb_render_element', 'tb_render_element_shortcode'), true)) {
+                        Themify_Enqueue_Assets::enable_builder_asset_versions();
+                    }
                     add_action('wp_ajax_tb_load_editor', array(__CLASS__, 'load_editor'), 10);
 
                     add_action('wp_ajax_tb_load_module_partial', array(__CLASS__, 'load_module_partial_ajaxify'), 10);
@@ -149,6 +153,7 @@ class Themify_Builder_Active{
 
         
         private static function get_active_builder_vars():array {
+            themify_get_variable_fonts_axis_metadata();
             Themify_Builder_Component_Module::load_modules();
             $video=$audio=$image=[];
             if(current_user_can('upload_files')){
@@ -220,7 +225,9 @@ class Themify_Builder_Active{
                 'cf_api_url' => Themify_Custom_Fonts::$api_url,
                 'safe' => themify_get_web_safe_font_list(),
                 'google' => themify_get_google_web_fonts_list(),
+                'localGoogleFontsUrl' => Themify_Local_Google_Fonts::preview_url(),
                 'var_fonts' => array_keys( themify_get_variable_fonts_list() ),
+                'var_fonts_css2' => themify_get_variable_font_css2_params(),
                 'var_fonts_wdth' => themify_get_variable_fonts_wdth_ranges(),
                 'cf' => Themify_Custom_Fonts::get_list(),
                 'ticks' => Themify_Builder_Model::get_transient_time(),
@@ -233,6 +240,9 @@ class Themify_Builder_Active{
             unset($image,$video,$audio);
             $jsonFiles=Themify_Builder_Component_Module::get_styles_json();
             $vars['style_json']=$jsonFiles;
+            $vars['asset_versions'] = Themify_Enqueue_Assets::get_builder_asset_versions();
+            $vars['asset_version_root'] = THEMIFY_URI;
+            $vars['asset_base_version'] = THEMIFY_VERSION;
             if(!is_admin()){
                 foreach($jsonFiles as $f){
                     Themify_Enqueue_Assets::addPreLoadMedia($f,'prefetch','json');
@@ -267,6 +277,27 @@ class Themify_Builder_Active{
             }
             if(empty($vars['style_json'])){
                 unset($vars['style_json']);
+            }
+            $vars['gutenberg'] = array(
+                'enabled' => Themify_Builder_Blocks::enabled(),
+                'editLabel' => __('Edit Gutenberg Block', 'themify'),
+                'disabledLabel' => __('Gutenberg block editing is disabled. Existing content is preserved.', 'themify'),
+                'errorLabel' => __('The block editor could not load this block.', 'themify'),
+            );
+            if ($vars['gutenberg']['enabled'] && $id && current_user_can('edit_post', $id)) {
+                $vars['modules'] += Themify_Builder_Blocks::panel((int) $id);
+                $vars['gutenberg']['uncategorizedLabel'] = __('Other', 'themify');
+                $vars['gutenberg']['categories'] = get_block_categories(new WP_Block_Editor_Context(array('post' => get_post($id))));
+                $vars['gutenberg']['dashicons'] = includes_url('css/dashicons.min.css');
+                if (current_user_can('manage_options')) {
+                    $vars['gutenberg']['settingsUrl'] = rest_url('wp/v2/settings');
+                    $vars['gutenberg']['settingsNonce'] = wp_create_nonce('wp_rest');
+                }
+                $mode = is_admin() ? 'backend' : 'frontend';
+                $vars['gutenberg']['url'] = add_query_arg(array(
+                    'action' => 'tb_block_editor', 'post' => (int) $id, 'mode' => $mode,
+                    '_wpnonce' => wp_create_nonce('tb_block_editor_' . (int) $id . '_' . $mode),
+                ), admin_url('admin-post.php'));
             }
             if ( ! is_admin() && $id && self::should_suggest_fullwidth( (int) $id ) ) {
                 $vars['suggestFullWidth'] = 1;
@@ -307,7 +338,7 @@ class Themify_Builder_Active{
             include THEMIFY_BUILDER_CLASSES_DIR . '/class-themify-builder-revisions.php';
             include THEMIFY_BUILDER_CLASSES_DIR . '/class-themify-builder-library-item.php';
             include THEMIFY_BUILDER_CLASSES_DIR . '/class-builder-duplicate-page.php';
-            include THEMIFY_BUILDER_CLASSES_DIR . '/class-themify-builder-import-export.php';
+            include_once THEMIFY_BUILDER_CLASSES_DIR . '/class-themify-builder-import-export.php';
         }
 
         
@@ -1155,8 +1186,10 @@ class Themify_Builder_Active{
         public static function async_footer():void {
             wp_deregister_script('wp-embed');
             $editorUrl = THEMIFY_BUILDER_URI . '/css/editor/';
-            themify_enque_style('themify-builder-loader', $editorUrl . 'themify-builder-loader.css', array(), THEMIFY_VERSION, 'all', true);
-            themify_enque_script( 'themify-builder-loader', THEMIFY_BUILDER_URI . '/js/editor/frontend/themify-builder-loader.js', THEMIFY_VERSION, [] );
+            $loaderCss = themify_enque($editorUrl . 'themify-builder-loader.css', false, false);
+            $loaderJs = themify_enque(THEMIFY_BUILDER_URI . '/js/editor/frontend/themify-builder-loader.js', false, false);
+            themify_enque_style('themify-builder-loader', $loaderCss, array(), Themify_Enqueue_Assets::get_version($loaderCss, THEMIFY_VERSION, true), 'all', true);
+            themify_enque_script('themify-builder-loader', $loaderJs, Themify_Enqueue_Assets::get_version($loaderJs, THEMIFY_VERSION, true), []);
 
             $st = array(
                 THEMIFY_URI . '/css/base.min.css',
@@ -1165,7 +1198,7 @@ class Themify_Builder_Active{
             );
             $styles = array();
             foreach ($st as $s) {
-                $styles[$s] = THEMIFY_VERSION;
+                $styles[$s] = Themify_Enqueue_Assets::get_version($s, THEMIFY_VERSION, true);
             }
             $st = null;
             wp_localize_script('themify-builder-loader', 'tbLoaderVars', array(

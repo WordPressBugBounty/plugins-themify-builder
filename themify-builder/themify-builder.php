@@ -3,7 +3,7 @@
 Plugin Name: Themify Builder
 Plugin URI: https://themify.me/builder
 Description: Build responsive layouts that work for any device using intuitive "what you see is what you get" drag & drop framework, with live edits and previews.
-Version: 7.8.7
+Version: 7.8.8
 Author: Themify
 Author URI: https://themify.me
 Text Domain:  themify
@@ -134,7 +134,7 @@ if(!function_exists('themify_builder_themify_dependencies')){
 			// 
 			define( 'THEMIFY_BUILDER_REGENERATE_CSS', true );
 			$path = plugin_dir_path( __FILE__ ) ;
-			define( 'THEMIFY_VERSION', '7.8.7' );
+			define( 'THEMIFY_VERSION', '7.8.8' );
 			define( 'THEMIFY_DIR', $path. 'themify' );
 			define( 'THEMIFY_URI', plugin_dir_url( __FILE__ ) . 'themify' );
 			require_once THEMIFY_DIR . '/themify-database.php';
@@ -217,6 +217,10 @@ if ( ! function_exists( 'themify_builder_plugin_init' ) ){
 	   require THEMIFY_BUILDER_CLASSES_DIR . '/class-themify-builder-layouts.php';
 	   require THEMIFY_BUILDER_CLASSES_DIR . '/class-themify-global-styles.php';
 	   require THEMIFY_BUILDER_CLASSES_DIR . '/class-themify-builder.php';
+	   require THEMIFY_BUILDER_CLASSES_DIR . '/class-themify-builder-blocks.php';
+	   if ( is_admin() ) {
+		   add_action( 'admin_post_tb_block_editor', array( 'Themify_Builder_Blocks', 'editor' ) );
+	   }
 	   require THEMIFY_BUILDER_DIR . '/plugin/classes/class-themify-builder-settings.php';
 	   require_once THEMIFY_DIR .'/class-themify-storage.php';
 	   require_once THEMIFY_DIR . '/cache/class-themify-cache.php';
@@ -224,6 +228,10 @@ if ( ! function_exists( 'themify_builder_plugin_init' ) ){
 	   if ( ! function_exists( 'themify_wc_get_script_handle' )
 	       && function_exists( 'themify_is_woocommerce_active' ) && themify_is_woocommerce_active() ) {
 	       require_once THEMIFY_DIR . '/plugin-compat/woocommerce.php';
+	   }
+	   if ( ! class_exists( 'Themify_Local_Google_Fonts', false ) ) {
+		   require_once THEMIFY_DIR . '/class-themify-local-google-fonts.php';
+		   Themify_Local_Google_Fonts::init();
 	   }
 	   require_once THEMIFY_DIR . '/class-themify-enqueue.php'; 
 	   require_once THEMIFY_DIR . '/class-themify-access-role.php';

@@ -13,6 +13,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/themify-metabox/includes/themify-media-upload-auth.php';
+
 // Initialize actions
 
 $themify_ajax_actions = array(
@@ -103,8 +105,11 @@ function themify_import_settings() {
     if ( ! empty( $_POST['data'] ) ) {
         $data = stripslashes( $_POST['data'] );
         $data = is_serialized( $data ) ? unserialize( $data, [ 'allowed_classes' => false ] ) : json_decode( $data, true );
-        if ( ! empty( $data ) ) {
-            themify_set_data( $data );
+        if ( ! empty( $data ) && is_array( $data ) ) {
+            if ( ! class_exists( 'Themify_Panel_Transfer', false ) ) {
+                require_once THEMIFY_DIR . '/class-themify-panel-transfer.php';
+            }
+            Themify_Panel_Transfer::import_data( $data );
         }
     }
 
@@ -123,13 +128,12 @@ function themify_plupload() {
 
     $imgid = isset( $_POST['imgid'] ) ? sanitize_text_field( wp_unslash( $_POST['imgid'] ) ) : '';
     $nonce = isset( $_REQUEST['_ajax_nonce'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['_ajax_nonce'] ) ) : '';
-    if ( $nonce === '' || ( ! wp_verify_nonce( $nonce, 'themify-plupload' ) && ! wp_verify_nonce( $nonce, $imgid . 'themify-plupload' ) ) ) {
-        wp_send_json_error( __( 'Upload verification failed.', 'themify' ), 403 );
-    }
+    $postid = themify_media_upload_post_id( $_POST['topost'] ?? '' );
+    $fields_key = themify_media_upload_field( $_POST['fields'] ?? '' );
+    themify_media_upload_verify_nonce( $nonce, $imgid, $postid, $fields_key );
+
     /** Decide whether to send this image to Media. @var String */
     $add_to_media_library = isset( $_POST['tomedia'] ) ? $_POST['tomedia'] : false;
-    /** If post ID is set, uploaded image will be attached to it. @var String */
-    $postid = isset( $_POST['topost'] )? $_POST['topost'] : '';
  
     /** Handle file upload storing file|url|type. @var Array */
     $file = wp_handle_upload($_FILES[$imgid . 'async-upload'], array('test_form' => true, 'action' => 'themify_plupload'));
@@ -187,7 +191,6 @@ function themify_plupload() {
         if( $postid ) {
             
             $full = wp_get_attachment_image_src( $attach_id, 'full' );
-            $fields_key = isset( $_POST['fields'] ) ? sanitize_text_field( $_POST['fields'] ) : '';
             if ( $fields_key !== '' && preg_match( '/^[\w\-\[\]]+$/', $fields_key ) ) {
                 update_post_meta($postid, $fields_key, $full[0]);
                 update_post_meta($postid, '_'.$fields_key . '_attach_id', $attach_id);
@@ -234,6 +237,8 @@ function themify_save(){
     /* clear webP image cache when changing image quality */
     if ( (empty( $previous_data['setting-gf'] ) &&  !empty($temp['setting-gf']))  || (!empty( $previous_data['setting-gf'] ) &&  empty($temp['setting-gf']))) {
         Themify_Storage::deleteByPrefix('tf_fg_css_');
+        Themify_Local_Google_Fonts::clear_status();
+        Themify_Local_Google_Fonts::purge_pages(true);
     }
     /* clear google fonts cache*/
 
@@ -360,23 +365,26 @@ function themify_add_link_field(){
  * @package themify
  */
 function themify_media_lib_browse() {
-    if ( ! wp_verify_nonce( $_POST['media_lib_nonce'], 'media_lib_nonce' ) ) die(-1);
     if ( ! current_user_can( 'upload_files' ) ) {
         die;
     }
 
     $file = array();
-    $postid    = absint( $_POST['post_id'] );
+    $postid    = themify_media_upload_post_id( $_POST['post_id'] ?? '' );
     $attach_id = absint( $_POST['attach_id'] );
 
-    // Capability check: the user must be able to edit the target post.
-    if ( ! current_user_can( 'edit_post', $postid ) ) {
+    // This legacy handler requires a destination post.
+    if ( ! $postid ) {
         die( -1 );
     }
 
     // Restrict meta_key to safe characters used by all Themify metabox fields
     // (word chars, hyphens, brackets). Rejects injected or empty keys.
-    $field_name = isset( $_POST['field_name'] ) ? sanitize_text_field( $_POST['field_name'] ) : '';
+    $field_name = themify_media_upload_field( $_POST['field_name'] ?? '' );
+    $nonce = themify_media_upload_field( $_POST['media_lib_nonce'] ?? '' );
+    if ( ! wp_verify_nonce( $nonce, themify_media_upload_nonce_action( 'media_lib_nonce', $postid, $field_name ) ) ) {
+        die( -1 );
+    }
     if ( $field_name === '' || ! preg_match( '/^[\w\-\[\]]+$/', $field_name ) ) {
         die( -1 );
     }
@@ -467,6 +475,8 @@ function themify_clear_gfonts(){
     }
 
     Themify_Storage::deleteByPrefix('tf_fg_css_');
+    Themify_Local_Google_Fonts::clear_status();
+    Themify_Local_Google_Fonts::purge_pages(true);
     wp_send_json_success();
 }
 add_action('wp_ajax_nopriv_themify_search_autocomplete','themify_search_autocomplete');

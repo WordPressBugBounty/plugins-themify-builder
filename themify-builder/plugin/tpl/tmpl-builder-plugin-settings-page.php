@@ -11,6 +11,7 @@
             <button form="main" class="save"><?php _e('Save','themify')?></button>
         </div>
         </div>
+        <?php echo Themify_Local_Google_Fonts::settings_markup(); ?>
         <form method="POST" id="main" class="tf_opacity"></form>
         <div class="footer">
         <a href="https://themify.me/logs/framework-changelogs/" target="_blank">

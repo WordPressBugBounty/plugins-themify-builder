@@ -46,7 +46,15 @@ function themify_defer_js($tag, $handle, $src) {
             if ($ex === null) {
                 $ex = apply_filters('themify_defer_js_exclude', array());
             }
-            if (!in_array($handle, $ex, true)) {
+            // WP 6.9 runs jQuery.uiBackCompat inline before jquery-ui-core. Keep jQuery blocking when that script is queued.
+            $keep_jquery = false;
+            if ($handle === 'jquery' || $handle === 'jquery-core' || $handle === 'jquery-migrate') {
+                global $wp_version, $wp_scripts;
+                $keep_jquery = isset($wp_version) && version_compare($wp_version, '6.9', '>=')
+                    && $wp_scripts instanceof WP_Scripts
+                    && ($wp_scripts->query('jquery-ui-core', 'enqueued') || $wp_scripts->query('jquery-ui-core', 'to_do'));
+            }
+            if (!in_array($handle, $ex, true) && !$keep_jquery) {
                 if(strpos($tag, ' defer') === false){
                     $tag = str_replace(' src', ' defer="defer" src', $tag);
                 }

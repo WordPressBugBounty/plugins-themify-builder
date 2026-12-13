@@ -111,18 +111,21 @@ class Themify_Builder_Component_Module {
             return $url;
         };
         $loadFiles=apply_filters('tb_json_files', []);
-        $res=[$abs(THEMIFY_BUILDER_URI.'/json/style.json').'?ver='.THEMIFY_VERSION];
+        $styleUrl = $abs(THEMIFY_BUILDER_URI.'/json/style.json');
+        $res=[$styleUrl.'?ver='.Themify_Enqueue_Assets::get_version($styleUrl, THEMIFY_VERSION)];
         foreach($loadFiles as $file){
             if(empty($file['f'])){
                 continue;
             }
-            $res[]=$abs($file['f']).'?ver='.($file['v']??THEMIFY_VERSION);
+            $url = $abs($file['f']);
+            $res[]=$url.'?ver='.Themify_Enqueue_Assets::get_version($url, $file['v']??THEMIFY_VERSION);
         }
         unset($loadFiles);
         $modules=self::load_modules();
         foreach ($modules as $id=>$module) {
             $file=$module::get_json_file();
             if(!empty($file)){
+                $file['v'] = Themify_Enqueue_Assets::get_version($abs($file['f']), $file['v']);
                 $files[]=$file;
                 $keys[]=$id.$file['v'];
             }
@@ -168,7 +171,8 @@ class Themify_Builder_Component_Module {
                     unset($fallback);
                 }
                 if($hasError===false){
-                    $res[]=$abs(THEMIFY_BUILDER_URI.$jsonName).'?ver='.THEMIFY_VERSION;
+                    $url = $abs(THEMIFY_BUILDER_URI.$jsonName);
+                    $res[]=$url.'?ver='.Themify_Enqueue_Assets::get_version($url, THEMIFY_VERSION);
                 }
             }
             else{
@@ -2165,18 +2169,22 @@ class Themify_Builder_Component_Module {
 		}
 
 		foreach ( $translations as $translation_key => $translation_value ) {
+			if ( ! Themify_Builder_WPML_Integration::is_search_filter_setting( (string) $translation_key ) ) {
+				continue;
+			}
+			if ( ! Themify_Builder_WPML_Integration::is_search_filter_text( $translation_key ) ) {
+				unset( $translations[ $translation_key ] );
+				continue;
+			}
 			if ( strpos( $translation_key, 'search_filter_fields::' ) !== 0 ) {
 				continue;
 			}
 			$parts = explode( '::', $translation_key );
-			if ( count( $parts ) !== 3 || $parts[2] !== 'val.label' ) {
-				continue;
-			}
 			$row_id = $parts[1];
-			if ( isset( $module['mod_settings']['search_filter_fields'][ $row_id ]['val'] ) && is_array( $module['mod_settings']['search_filter_fields'][ $row_id ]['val'] ) ) {
+			if ( is_string( $translation_value ) && isset( $module['mod_settings']['search_filter_fields'][ $row_id ]['val'] ) && is_array( $module['mod_settings']['search_filter_fields'][ $row_id ]['val'] ) ) {
 				$module['mod_settings']['search_filter_fields'][ $row_id ]['val']['label'] = $translation_value;
-				unset( $translations[ $translation_key ] );
 			}
+			unset( $translations[ $translation_key ] );
 		}
 
 		/* convert $translation array for repeatable fields */

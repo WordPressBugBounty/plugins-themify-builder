@@ -27,7 +27,7 @@ final class TF_SV_Framework {
     }
 
     public static function get_frontend_head_fragment(): string {
-        return self::get_root_vars_style_markup() . self::get_google_fonts_links_markup();
+        return self::get_root_vars_style_markup() . (Themify_Local_Google_Fonts::enabled() || !themify_is_themify_theme() ? '' : self::get_google_fonts_links_markup());
     }
 
     private static function get_root_vars_style_markup(): string {
@@ -40,7 +40,7 @@ final class TF_SV_Framework {
         if ( null === $lookup ) {
             $lookup = [];
             if ( function_exists( 'themify_get_google_font_lists' ) ) {
-                foreach ( array_keys( themify_get_google_font_lists() ) as $name ) {
+                foreach ( array_unique(array_merge(array_keys(themify_get_google_font_lists()), array_keys(themify_get_variable_fonts_list()))) as $name ) {
                     $lookup[ strtolower( (string) $name ) ] = true;
                 }
             }
@@ -67,7 +67,7 @@ final class TF_SV_Framework {
             if ( '' !== $ft && ! in_array( $ft, [ 'google', 'var' ], true ) ) {
                 return '';
             }
-            if ( 'google' === $ft ) {
+            if ( 'google' === $ft || 'var' === $ft ) {
                 $trust_google = true;
             }
             $font_name = self::sanitize_value( (string) $obj['name'], 'font' );
@@ -92,10 +92,10 @@ final class TF_SV_Framework {
         return $font_name;
     }
 
-    private static function get_google_fonts_links_markup(): string {
+    private static function get_google_families(): array {
         $items = self::get_merged_vars();
         if ( empty( $items ) ) {
-            return '';
+            return [];
         }
         $safe_fonts = [
             'arial', 'helvetica', 'verdana', 'georgia', 'times new roman',
@@ -114,13 +114,30 @@ final class TF_SV_Framework {
                 }
             }
         }
-        $google_families = array_values( array_unique( $google_families ) );
-        if ( empty( $google_families ) ) {
+        return array_values(array_unique($google_families));
+    }
+
+    public static function register_google_fonts() {
+        $fonts = array();
+        foreach (self::get_google_families() as $family) {
+            $fonts[] = $family . ':400,700';
+        }
+        Themify_Enqueue_Assets::addGoogleFont($fonts);
+    }
+
+    private static function get_google_fonts_links_markup(): string {
+        if (defined('THEMIFY_GOOGLE_FONTS') && THEMIFY_GOOGLE_FONTS != true) {
             return '';
         }
-        $families = implode( '&family=', array_map( 'urlencode', $google_families ) );
-
-        return '<link rel="stylesheet" id="tf-sv-google-fonts" href="https://fonts.googleapis.com/css2?family=' . $families . '&display=swap">' . PHP_EOL;
+        $families = self::get_google_families();
+        if (!$families) {
+            return '';
+        }
+        if (Themify_Local_Google_Fonts::enabled()) {
+            $css = Themify_Local_Google_Fonts::render(array_fill_keys($families, array('400', '700')));
+            return $css !== '' ? '<style id="tf-sv-google-fonts">'.$css.'</style>' : '';
+        }
+        return '<link rel="stylesheet" id="tf-sv-google-fonts" href="'.esc_url('https://fonts.googleapis.com/css2?family='.implode('&family=', array_map('urlencode', $families)).'&display=swap').'">' . PHP_EOL;
     }
 
     public static function builder_active_vars( array $vars ):array {
@@ -227,6 +244,35 @@ final class TF_SV_Framework {
         wp_add_inline_script( $script, 'window.tfSVData = ' . wp_json_encode( self::get_js_data() ) . ';', 'before' );
     }
 
+    /** Native saved-variable transfer format, also used by authorized integrations. */
+    public static function export_saved_vars(): array {
+        return ['vars' => self::get_user_vars()];
+    }
+
+    public static function save_user_vars(array $vars): array {
+        $vars = self::sanitize_vars($vars);
+        set_theme_mod(self::OPTION_KEY, $vars);
+        return self::get_user_vars();
+    }
+
+    /** Apply the native file import duplicate policy to saved user variables. */
+    public static function import_saved_vars(array $vars, string $mode): array {
+        if (!in_array($mode, ['skip', 'overwrite'], true)) {
+            throw new InvalidArgumentException('Invalid Style Variable import mode.');
+        }
+        $incoming = self::sanitize_vars($vars);
+        if (count($incoming) !== count($vars)) {
+            throw new InvalidArgumentException('Invalid Style Variable records.');
+        }
+        $all = array_column(self::get_all_vars(), null, 'name');
+        $user = array_column(self::get_user_vars(), null, 'name');
+        foreach ($incoming as $item) {
+            if ($mode === 'skip' && isset($all[$item['name']])) continue;
+            $user[$item['name']] = $item;
+        }
+        return self::save_user_vars(array_values($user));
+    }
+
     public static function ajax_save_vars() {
         check_ajax_referer( 'tf_sv_nonce', 'nonce' );
         if ( ! current_user_can( 'edit_theme_options' ) ) {
@@ -239,7 +285,7 @@ final class TF_SV_Framework {
                 $vars = self::sanitize_vars( $decoded );
             }
         }
-        set_theme_mod( self::OPTION_KEY, $vars );
+        self::save_user_vars( $vars );
         wp_send_json_success( [
             'vars' => self::get_js_vars(),
             'css' => self::build_root_css(),
@@ -540,6 +586,7 @@ final class TF_SV_Framework {
     public static function get_js_data():array {
         return [
             'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+            'localGoogleFontsUrl' => Themify_Local_Google_Fonts::preview_url(),
             'nonce' => wp_create_nonce( 'tf_sv_nonce' ),
             'vars' => self::get_js_vars(),
             'sortOrder' => self::get_sort_order(),

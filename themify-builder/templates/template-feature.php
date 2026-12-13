@@ -121,7 +121,7 @@ $circleColor = !empty($fields_args['circle_color_feature']) ? esc_attr(Themify_B
 $icon=$iconType!=='image_icon'?($fields_args['stype']!=='l'?($fields_args['icon_feature']!==''? themify_get_icon($fields_args['icon_feature']):'') : themify_get_lottie($fields_args, 'parent')):'';
 
 $insetColor = $iconType !== 'image_icon' && $fields_args['icon_bg_feature'] !== '' ? esc_attr(Themify_Builder_Stylesheet::get_rgba_color( $fields_args['icon_bg_feature'] ) ) : '';
-if ($iconType!=='icon' && $fields_args['image_feature'] !== '') {
+if ($fields_args['image_feature'] !== '') {
     $alt = Themify_Builder_Model::get_alt_by_url($fields_args['image_feature']);
     if (!$alt) {
         $alt = $fields_args['title_feature'];

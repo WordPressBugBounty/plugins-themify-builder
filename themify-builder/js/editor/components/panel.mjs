@@ -46,6 +46,10 @@
                         if(obj){
                             let cat=obj.getGroup();
                             dataset.categories = cat;
+                            if (modules[slug].blockName) {
+                                module.classList.add('tb-gutenberg-item');
+                                name.title = name.textContent;
+                            }
                             if (isFavorited===true) {
                                 module.className += ' favorited';
                             }
@@ -57,6 +61,8 @@
                             favorite.appendChild(api.Helper.getIcon('ti-star'));
                             if (icon) {
                                 module.appendChild(api.Helper.getIcon('ti-' + icon));
+                            } else if (modules[slug].blockName) {
+                                module.appendChild(api.Helper.getIcon('ti-layers'));
                             }
                             module.append(favorite, name, add);
                             let categories = isFavorited===true ? ['favorite'] : cat;
@@ -80,6 +86,8 @@
                         }
                     }
                 }
+                this.refreshBlockGroups(this.el);
+                this.loadGutenbergCatalog();
                 if(oldAddons.size>0){
                     api.isOld=true;
                     this._updateAddonsMessage(oldAddons);
@@ -96,6 +104,123 @@
                     this._updateBrowserMessage();
                 }
             },true,ToolBar?.isLoaded===true);
+        }
+        static refreshBlockGroups(panel) {
+            const grid = panel?.querySelector('[data-category="gutenberg"]');
+            if (!grid) return;
+            const categories = themifyBuilder.gutenberg?.categories || [],
+                titles = new Map(categories.map(category => [category.slug, category.title])),
+                groups = new Map(categories.map(category => [category.slug, []]));
+            grid.querySelectorAll(':scope > h5').forEach(heading => heading.remove());
+            for (const tile of grid.querySelectorAll(':scope > .module')) {
+                const slug = themifyBuilder.modules[tile.dataset.slug]?.blockCategory || '';
+                if (!groups.has(slug)) groups.set(slug, []);
+                groups.get(slug).push(tile);
+            }
+            for (const [slug, tiles] of groups) {
+                if (!tiles.length) continue;
+                tiles.sort((a,b) => a.querySelector('.module_name').textContent.localeCompare(b.querySelector('.module_name').textContent));
+                const heading = grid.ownerDocument.createElement('h5');
+                heading.className = 'tb-gutenberg-category';
+                heading.textContent = titles.get(slug) || slug || themifyBuilder.gutenberg.uncategorizedLabel;
+                heading.hidden = !tiles.some(tile => tile.style.display !== 'none');
+                grid.append(heading, ...tiles);
+            }
+            grid.parentNode.style.display = [...grid.querySelectorAll(':scope > .module')].some(tile => tile.style.display !== 'none') ? '' : 'none';
+        }
+        static loadGutenbergCatalog() {
+            const config = themifyBuilder.gutenberg;
+            if (!config?.enabled || !config.url || !Object.values(themifyBuilder.modules).some(item => item.blockName)) return;
+            const owner = this.el.ownerDocument, win = owner.defaultView, url = new URL(config.url, win.location.href);
+            if (url.origin !== win.location.origin) return;
+            url.searchParams.set('catalog', '1');
+            const frame = owner.createElement('iframe');
+            frame.hidden = true;
+            frame.title = 'Gutenberg block metadata';
+            const cleanup = () => { clearTimeout(timer); win.removeEventListener('message', receive); frame.remove(); };
+            const receive = event => {
+                if (event.origin !== url.origin || event.source !== frame.contentWindow || event.data?.channel !== 'tb-gutenberg' || event.data.type !== 'catalog') return;
+                const blocks = new Map(event.data.blocks.map(block => [block.name, block]));
+                if (Array.isArray(event.data.categories)) config.categories = event.data.categories;
+                for (const item of Object.values(themifyBuilder.modules)) {
+                    if (!item.blockName) continue;
+                    const block = blocks.get(item.blockName);
+                    if (block?.category) item.blockCategory = block.category;
+                    if (block?.title) {
+                        const text = owner.createElement('span'); text.textContent = block.title; item.name = text.innerHTML;
+                    }
+                }
+                for (const panel of [api.MainPanel.el, api.SmallPanel?.el]) {
+                    if (!panel) continue;
+                    const root = panel.getRootNode();
+                    if (config.dashicons && !root.querySelector('.tb-gutenberg-dashicons')) {
+                        const css = owner.createElement('link'); css.rel = 'stylesheet'; css.href = config.dashicons;
+                        css.className = 'tb-gutenberg-dashicons'; root.prepend(css);
+                    }
+                    for (const tile of panel.querySelectorAll('.tb-gutenberg-item')) {
+                        const block = blocks.get(themifyBuilder.modules[tile.dataset.slug]?.blockName);
+                        if (!block?.insertable) { tile.remove(); continue; }
+                        const label = tile.querySelector('.module_name');
+                        label.textContent = block.title || label.textContent; label.title = label.textContent;
+                        let icon = tile.firstElementChild;
+                        // Normalize any previously built tile to the native module icon structure.
+                        if (icon.classList.contains('tb-gutenberg-icon')) {
+                            const directIcon = icon.firstElementChild || api.Helper.getIcon('ti-layers');
+                            icon.replaceWith(directIcon);
+                            icon = directIcon;
+                        }
+                        icon.classList.add('tf_fa');
+                        if (block.icon?.dashicon && /^[a-z0-9-]+$/.test(block.icon.dashicon)) {
+                            const span = owner.createElement('span');
+                            span.className = 'tf_fa dashicons dashicons-' + block.icon.dashicon.replace(/^dashicons-/, '');
+                            span.setAttribute('aria-hidden', 'true');
+                            icon.replaceWith(span);
+                        } else if (typeof block.icon?.markup === 'string') {
+                            // Copy only SVG drawing elements/attributes. No HTML, events, external URLs or scripts.
+                            const parsed = new win.DOMParser().parseFromString(block.icon.markup, 'image/svg+xml');
+                            const tags = new Set(['svg','g','path','rect','circle','ellipse','line','polyline','polygon','title','desc']);
+                            const attrs = new Set(['viewBox','width','height','d','x','y','x1','y1','x2','y2','cx','cy','r','rx','ry','points','fill','fill-rule','fill-opacity','stroke','stroke-width','stroke-linecap','stroke-linejoin','stroke-opacity','clip-rule','opacity','transform','preserveAspectRatio']);
+                            const copy = node => {
+                                if (!tags.has(node.localName)) return null;
+                                const el = owner.createElementNS('http://www.w3.org/2000/svg', node.localName);
+                                for (const attr of node.attributes) {
+                                    if (attrs.has(attr.name) && !/url\s*\(|javascript:|https?:|data:/i.test(attr.value)) el.setAttribute(attr.name, attr.value);
+                                }
+                                // Stroke icons declare fill:none in style. Filled icons do not, and need a fill or they paint nothing.
+                                const style = node.getAttribute('style');
+                                if (style) {
+                                    for (const part of style.split(';')) {
+                                        const split = part.indexOf(':');
+                                        if (split < 1) continue;
+                                        const name = part.slice(0, split).trim().toLowerCase(), value = part.slice(split + 1).trim();
+                                        if (el.hasAttribute(name) || !/^(?:fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|stroke-miterlimit|stroke-opacity|fill-opacity|fill-rule|opacity|color)$/.test(name)) continue;
+                                        if (/^(?:none|currentcolor|#[0-9a-f]{3,8}|[a-z]{1,20}|\d*\.?\d+%?|rgba?\(\s*[\d.%\s,/]+\s*\)|hsla?\(\s*[\d.%\s,/]+\s*\))$/i.test(value)) el.setAttribute(name, value);
+                                    }
+                                }
+                                if (node.localName === 'svg' && !el.hasAttribute('fill')) el.setAttribute('fill', 'currentColor');
+                                for (const child of node.children) { const part = copy(child); if (part) el.append(part); }
+                                return el;
+                            };
+                            if (parsed.documentElement.localName === 'svg') {
+                                const svg = copy(parsed.documentElement);
+                                if (svg) {
+                                    svg.setAttribute('class', 'tb-gutenberg-icon');
+                                    svg.setAttribute('aria-hidden', 'true');
+                                    icon.replaceWith(svg);
+                                }
+                            }
+                        }
+                    }
+                    api.MainPanel.refreshBlockGroups(panel);
+                    const fav = panel.querySelector('[data-category="favorite"]');
+                    if (fav && !fav.querySelector('.module')) fav.parentNode.style.display = 'none';
+                }
+                cleanup();
+            };
+            const timer = setTimeout(cleanup, 30000);
+            win.addEventListener('message', receive);
+            frame.src = url.href;
+            owner.body.append(frame);
         }
         static init(){
             this.updateStorage();
@@ -264,7 +389,11 @@
                         }
                     };
                 
-                module.tfOn('transitionend',trEnd, {
+                module.tfOn('transitionend', function(e) {
+                trEnd.call(this,e);
+                api.MainPanel.refreshBlockGroups(api.MainPanel.el);
+                if (api.SmallPanel?.el) api.MainPanel.refreshBlockGroups(api.SmallPanel.el);
+            }, {
                     passive: true,
                     once: true
                 })
@@ -675,6 +804,7 @@
                             for (let i = items.length - 1; i > -1; --i) {
                                 items[i].parentNode.style.display=cats.has(items[i])?'':'none';
                             }
+                            api.MainPanel.refreshBlockGroups(parent);
                         } 
                     }
                 };
@@ -870,7 +1000,7 @@
         static init() {
             const root = doc.tfId('tb_small_panel_root'),
                 fr = root.firstElementChild,
-                styles = api.MainPanel.el.getRootNode().querySelectorAll('style,#tf_svg'),
+                styles = api.MainPanel.el.getRootNode().querySelectorAll('style,#tf_svg,.tb-gutenberg-dashicons'),
                 fragment=createDocumentFragment();
                 
             if (fr) { // shadowrootmode="open" isn't support
